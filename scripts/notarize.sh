@@ -18,7 +18,7 @@ if [ -n "${NOTARY_API_KEY:-}" ] && [ -n "${NOTARY_KEY_ID:-}" ] && [ -n "${NOTARY
   printf '%s\n' "$NOTARY_API_KEY" > "$KEY_FILE"
   chmod 600 "$KEY_FILE"
   auth=(--key "$KEY_FILE" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
-  echo "公証の認証: App Store Connect API キー ($NOTARY_KEY_ID)"
+  echo "公証の認証: App Store Connect API キー"
 elif [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
   auth=(--apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID")
   echo "公証の認証: Apple ID"
@@ -27,12 +27,13 @@ else
   exit 1
 fi
 
-# 署名が Developer ID ＋ハードンドランタイムか、出す前に確かめる
-codesign --display --verbose=2 "$APP" 2>&1 | grep -E "Authority=Developer ID Application|flags=.*runtime" || {
+# 署名が Developer ID ＋ハードンドランタイムか、出す前に確かめる（両方そろっていること）
+SIG="$(codesign --display --verbose=2 "$APP" 2>&1 || true)"
+if ! grep -q 'Authority=Developer ID Application' <<<"$SIG" || ! grep -q 'flags=.*runtime' <<<"$SIG"; then
   echo "Developer ID ＋ハードンドランタイムで署名されていません" >&2
-  codesign --display --verbose=4 "$APP" >&2 || true
+  echo "$SIG" >&2
   exit 1
-}
+fi
 
 echo "公証に出しています（数分かかります）…"
 OUT="$WORK/notary-submit.json"
@@ -52,8 +53,14 @@ if [ $CODE -ne 0 ] || [ "$STATUS" != "Accepted" ]; then
   exit 1
 fi
 
-# 証明を貼り付ける（ネットにつながっていない Mac でも開けるように）
-xcrun stapler staple "$APP"
+# 証明を貼り付ける（ネットにつながっていない Mac でも開けるように）。
+# 公証が通った直後は、証明がまだ配られていなくて失敗することがあるので何回か待つ
+for i in 1 2 3 4 5 6; do
+  if xcrun stapler staple "$APP"; then break; fi
+  if [ "$i" = 6 ]; then echo "::error::証明の貼り付けに失敗しました" >&2; exit 1; fi
+  echo "証明の貼り付けに失敗。30 秒待ってやり直します（$i/5）"
+  sleep 30
+done
 xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=4 "$APP"
 
