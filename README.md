@@ -30,11 +30,36 @@ Windows 98 の「ペイント」を Mac で。Swift + AppKit のネイティブ�
 
 [Releases](../../releases/latest) から `Paint98.zip` をダウンロードして展開し、`Paint98.app` を「アプリケーション」へ。
 
-Apple の公証を受けていないので、初回だけ次のどれかが必要です。
+公証済みのビルド（Releases のタイトルに「公証済み」）はそのまま開けます。公証なしのビルドは、初回だけ次のどれかが必要です。
 
 - macOS 14 以前：アプリを右クリック →「開く」→「開く」
 - macOS 15 以降：一度開こうとしたあと、システム設定 → プライバシーとセキュリティ →「このまま開く」
 - ターミナル：`xattr -dr com.apple.quarantine /Applications/Paint98.app`
+
+## Apple の公証を有効にする（CI）
+
+GitHub のリポジトリに下のシークレットを登録すると、CI が Developer ID で署名して Apple の公証に出し、
+通ったものを Releases に置きます（ダウンロードしてそのまま開けるようになります）。登録していなければ、今までどおりアドホック署名です。
+
+必要なもの：Apple Developer Program（有料）のアカウント
+
+1. **Developer ID Application 証明書**を作る（Xcode → 設定 → アカウント → 証明書を管理 →「＋」→ Developer ID Application）
+2. キーチェーンアクセスでその証明書（秘密鍵ごと）を `.p12` で書き出す（パスワードを付ける）
+3. **App Store Connect API キー**を作る（App Store Connect → ユーザとアクセス → 統合 → App Store Connect API → チームキー、アクセス：Developer）。
+   `.p8` ファイル、キー ID、Issuer ID を控える
+4. GitHub の shanmopaint → Settings → Secrets and variables → Actions → **New repository secret** で 5 つ登録
+
+| 名前 | 中身 |
+| --- | --- |
+| `MACOS_CERT_P12` | `.p12` を base64 にしたもの（`base64 -i 証明書.p12 \| pbcopy` でコピー） |
+| `MACOS_CERT_PASSWORD` | `.p12` に付けたパスワード |
+| `NOTARY_API_KEY` | `.p8` ファイルの中身（`-----BEGIN PRIVATE KEY-----` から全部） |
+| `NOTARY_KEY_ID` | API キーのキー ID |
+| `NOTARY_ISSUER_ID` | Issuer ID |
+
+API キーの代わりに Apple ID でもできます：`APPLE_ID`、`APPLE_APP_PASSWORD`（appleid.apple.com で作る App 用パスワード）、`APPLE_TEAM_ID`。
+
+登録したら main に push するか、Actions から build を手動で実行すると、公証済みのビルドが Releases に出ます（タイトルに「公証済み」と付きます）。
 
 ## 自分でビルドする
 

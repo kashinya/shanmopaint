@@ -16,10 +16,14 @@ concurrency:
 jobs:
   mac:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
+    env:
+      # 公証用のシークレットが登録されていれば Developer ID で署名して公証する。なければアドホック署名のまま
+      HAS_SIGNING: ${{ secrets.MACOS_CERT_P12 != '' && secrets.MACOS_CERT_PASSWORD != '' }}
+      HAS_NOTARY: ${{ (secrets.NOTARY_API_KEY != '' && secrets.NOTARY_KEY_ID != '' && secrets.NOTARY_ISSUER_ID != '') || (secrets.APPLE_ID != '' && secrets.APPLE_APP_PASSWORD != '' && secrets.APPLE_TEAM_ID != '') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -34,6 +38,31 @@ jobs:
 
       - name: Unit tests (PaintCore)
         run: swift test 2>&1 | tee test.log
+
+      - name: Import Developer ID certificate
+        if: env.HAS_SIGNING == 'true' && github.event_name != 'pull_request'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/signing.keychain-db"
+          KC_PASS="$(uuidgen)"
+          printf '%s' "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MACOS_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed 's/"//g')
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')"
+          if [ -z "$IDENTITY" ]; then
+            echo "::error::MACOS_CERT_P12 に「Developer ID Application」の証明書が見つかりません"
+            security find-identity -v -p codesigning "$KEYCHAIN"
+            exit 1
+          fi
+          echo "署名に使う証明書: $IDENTITY"
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
 
       - name: Build Paint98.app
         run: |
@@ -64,11 +93,33 @@ jobs:
           grep '✗' selftest/report.txt 2>/dev/null | sed 's/^/::error::selftest /'
           exit $code
 
+      - name: Notarize (Apple)
+        id: notarize
+        if: env.HAS_NOTARY == 'true' && env.SIGN_IDENTITY != '' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          NOTARY_API_KEY: ${{ secrets.NOTARY_API_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.NOTARY_ISSUER_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -o pipefail
+          ./scripts/notarize.sh 2>&1 | tee notarize.log
+
       - name: Publish "latest" release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          # 公証が通ったときだけ「そのまま開けます」の説明にする
+          NOTES=.github/release-notes.md
+          TITLE_SUFFIX=""
+          if [ "${{ steps.notarize.outcome }}" = "success" ]; then
+            NOTES=.github/release-notes-notarized.md
+            TITLE_SUFFIX="・公証済み"
+          fi
           gh release delete latest --yes --cleanup-tag || true
           sleep 3
           files=(dist/Paint98.zip)
@@ -79,8 +130,8 @@ jobs:
             files+=("selftest-$(basename "$f")")
           done
           gh release create latest "${files[@]}" \
-            --title "ペイント 98（最新ビルド #${{ github.run_number }}）" \
-            --notes-file .github/release-notes.md \
+            --title "ペイント 98（最新ビルド #${{ github.run_number }}${TITLE_SUFFIX}）" \
+            --notes-file "$NOTES" \
             --target "$GITHUB_SHA" --latest
 
       - name: Save logs to ci-results branch
@@ -98,6 +149,7 @@ jobs:
             echo "sha: ${{ github.sha }}"
             echo "run: ${{ github.run_number }} (${{ github.run_id }})"
             echo "selftest: ${{ steps.selftest.outcome }}"
+            echo "signing: ${{ env.HAS_SIGNING }} / notarize: ${{ steps.notarize.outcome || 'skipped' }}"
             date -u
           } > "$out/INFO.txt"
           cd "$out"
@@ -106,6 +158,16 @@ jobs:
           git -c user.name="ci" -c user.email="ci@users.noreply.github.com" commit -qm "CI results for ${{ github.sha }}"
           git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ci-results
 
+      - name: Remove signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
+
       - name: Fail if self test failed
         if: steps.selftest.outcome == 'failure'
         run: exit 1
+
+      - name: Fail if notarization failed
+        if: steps.notarize.outcome == 'failure'
+        run: |
+          echo "::error::公証が通りませんでした（notarize.log を見てください）。リリースは公証なしの説明で出しています"
+          exit 1
