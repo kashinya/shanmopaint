@@ -28,11 +28,12 @@ on:
 permissions:
   contents: read
 
-# 上げる実行（タグ・手動）と予行演習は別の列にする。同じ列だと、待っている上げる実行を
-# あとから来た予行演習が取り消してしまう（列で待てるのは 1 つだけなので）
+# 上げる実行（タグ・手動）と予行演習は別の列にして、順番に 1 つずつ走らせる。
+# queue: max がないと、列で待てるのは 1 つだけで、待っている実行はあとから来た実行に取り消される
 concurrency:
   group: testflight-${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'upload' || 'rehearsal' }}
   cancel-in-progress: false
+  queue: max
 
 jobs:
   testflight:
@@ -134,11 +135,11 @@ jobs:
           security create-keychain -p "$KC_PASS" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
-          # macOS の security は、OpenSSL 3 の既定（AES）で作った .p12 を「パスワード違い」として読めない。
-          # キーチェーンアクセスで書き出したものは大丈夫
+          # macOS の security は（macOS 26 でも）、OpenSSL 3 以降の既定（AES）で作った .p12 を「パスワード違い」として読めない。
+          # キーチェーンアクセスや macOS の /usr/bin/openssl（LibreSSL）で書き出したものは大丈夫
           if ! security import "$RUNNER_TEMP/certs.p12" -P "$MAS_CERTS_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"; then
             rm -f "$RUNNER_TEMP/certs.p12"
-            echo "::error::MAS_CERTS_P12 を読み込めない。MAS_CERTS_PASSWORD が合っているか、.p12 をキーチェーンアクセスで書き出したかを確かめて（openssl で作った .p12 は -legacy を付けて作り直す）"
+            echo "::error::MAS_CERTS_P12 を読み込めない。MAS_CERTS_PASSWORD が合っているか、.p12 をキーチェーンアクセスで書き出したかを確かめて（Homebrew などの OpenSSL 3 以降で作った .p12 は -legacy を付けて作り直す）"
             exit 1
           fi
           rm -f "$RUNNER_TEMP/certs.p12"

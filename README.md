@@ -81,7 +81,8 @@ dev 版：`Paint98-dev.zip` を展開して `Paint98 Dev.app` を「アプリケ
 5. **API キー**：ユーザとアクセス → 統合 → App Store Connect API → チームキー →「＋」、アクセスは **App Manager**。`.p8`（ダウンロードは 1 回だけ）、キー ID、Issuer ID を控える
 6. キーチェーンアクセスで「Apple Distribution: …」と「3rd Party Mac Developer Installer: …」（2 の Mac Installer Distribution）を両方選んで、秘密鍵ごと **1 つの `.p12`** に書き出す（パスワードを付ける）。
    証明書を作った人の Mac にしか秘密鍵はないので、書き出しはその人がやる。
-   キーチェーンアクセス以外（openssl など）で作るときは `-legacy` を付ける（新しい形式の .p12 は CI の Mac が「パスワード違い」として読めない）
+   Homebrew などの OpenSSL 3 以降で作るときは `-legacy` を付ける（新しい形式の .p12 は CI の Mac が「パスワード違い」として読めない）。
+   Mac に最初から入っている `/usr/bin/openssl`（LibreSSL）は `-legacy` を知らないが、何も付けなくても古い形式で書き出す
 7. GitHub の shanmopaint → Settings → Secrets and variables → Actions → **New repository secret** で 6 つ登録
 
 | 名前 | 中身 |
@@ -100,6 +101,7 @@ Variables に `ASC_APP_ID` として入れておけばそれを使います。
 
 上げてから数分〜数十分で App Store Connect の処理が終わります（結果はメールでも来る）。
 App Store Connect → アプリ → TestFlight → 内部テストのグループを作って自分を入れる → Mac の **TestFlight** アプリから「ペイント 98」を入れる。
+Mac の TestFlight アプリは macOS 13 以降が要ります（アプリ自体は macOS 12 から動くので、macOS 12 の Mac では dev 版を使う）。
 内部テスト（チームのメンバー 100 人まで）は Apple の審査なしで使えます。ビルドは 90 日で期限切れになるので、その前に上げ直してください。
 
 輸出規制（暗号化）の質問は、Info.plist に `ITSAppUsesNonExemptEncryption = NO` を入れてあるので出ません（このアプリは暗号化を使っていない）。

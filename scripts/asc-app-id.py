@@ -5,7 +5,8 @@
 
 API キー（.p8・ES256）で JWT を作り、GET /v1/apps?filter[bundleId]=… を呼ぶ。外部のライブラリは使わない
 （署名は openssl コマンド）。
-終了コード: 0 = 見つけた（番号を出す）か、アプリがない（何も出さない）。3 = 調べられなかった（理由は標準エラー）。
+終了コード: 0 = 見つけた（番号を出す）か、アプリがない（何も出さない）。3 = 調べられなかった（理由は標準エラーの
+最後の 1 行。注釈に出せるように 1 行にまとめる）。
 """
 import base64
 import http.client
@@ -22,6 +23,22 @@ import urllib.request
 
 class Failed(Exception):
     """調べられなかった（「アプリがない」とは別）。"""
+
+
+def one_line(text, limit=300):
+    """改行や続く空白を 1 つの空白にまとめて、長ければ切る（呼び出し側は標準エラーの最後の 1 行を注釈に出すので）。"""
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def api_errors(body):
+    """App Store Connect API のエラーの本文（JSON の errors[]）を「コード: 説明」の 1 行に。JSON でなければ本文を 1 行に。"""
+    try:
+        errors = json.loads(body)["errors"]
+        text = "; ".join("%s: %s" % (e.get("code", "?"), e.get("title") or e.get("detail") or "") for e in errors)
+    except Exception:
+        text = ""
+    return one_line(text or body) or "（本文なし）"
 
 
 def b64(data):
@@ -63,7 +80,7 @@ def openssl(args, data=None):
     except FileNotFoundError:
         raise Failed("openssl コマンドがない")
     except subprocess.CalledProcessError as e:
-        raise Failed("openssl %s が失敗: %s" % (args[0], e.stderr.decode(errors="replace").strip()[:500]))
+        raise Failed("openssl %s が失敗: %s" % (args[0], one_line(e.stderr.decode(errors="replace"))))
 
 
 def make_jwt(key_id, issuer, key_path, now=None):
@@ -74,7 +91,8 @@ def make_jwt(key_id, issuer, key_path, now=None):
     try:
         der = openssl(["dgst", "-sha256", "-sign", key_path], signing_input)
     except Failed as e:
-        raise Failed("API キーで JWT に署名できない（ASC_API_KEY が .p8 の中身まるごとか確かめて）。%s" % e)
+        raise Failed("API キーで JWT に署名できない（ASC_API_KEY が .p8 の中身まるごと、-----BEGIN PRIVATE KEY----- から "
+                     "-----END PRIVATE KEY----- までか確かめて）。%s" % e)
     return signing_input.decode() + "." + b64(der_to_raw(der))
 
 
@@ -86,13 +104,18 @@ def find_app_id(token, bundle_id):
         with urllib.request.urlopen(req, timeout=60) as res:
             data = json.load(res)
     except urllib.error.HTTPError as e:
-        detail = e.read().decode(errors="replace")[:500]
-        if e.code in (401, 403):
-            raise Failed("App Store Connect API がキーを受け付けない（HTTP %d）。ASC_KEY_ID・ASC_ISSUER_ID・ASC_API_KEY と、"
-                         "キーのアクセス（App Manager 以上）を確かめて: %s" % (e.code, detail))
-        raise Failed("App Store Connect API が HTTP %d を返した（429 や 5xx なら一時的なので、やり直す）: %s" % (e.code, detail))
+        detail = api_errors(e.read().decode(errors="replace"))
+        if e.code == 401:
+            raise Failed("App Store Connect API がキーを受け付けない（HTTP 401）。ASC_KEY_ID・ASC_ISSUER_ID・ASC_API_KEY が"
+                         "同じキーのものか確かめて: %s" % detail)
+        if e.code == 403:
+            raise Failed("App Store Connect API が断った（HTTP 403）。キーのアクセス（App Manager 以上）と、App Store Connect の"
+                         "「ビジネス」で契約が有効かを確かめて: %s" % detail)
+        raise Failed("App Store Connect API が HTTP %d を返した（429 や 5xx なら一時的なので、やり直す。ASC_APP_ID で"
+                     "番号を直接指定すればこの問い合わせは飛ばせる）: %s" % (e.code, detail))
     except (OSError, http.client.HTTPException, ValueError) as e:
-        raise Failed("App Store Connect API に問い合わせられない: %r" % (e,))
+        raise Failed("App Store Connect API に問い合わせられない（ASC_APP_ID で番号を直接指定すればこの問い合わせは"
+                     "飛ばせる）: %s" % one_line(repr(e)))
     for app in data.get("data", []):
         attrs = app.get("attributes", {})
         if attrs.get("bundleId") == bundle_id:
@@ -131,7 +154,7 @@ def main(argv):
         try:
             self_test()
         except Failed as e:
-            sys.stderr.write("JWT の自己テストが通らない: %s\n" % e)
+            sys.stderr.write("JWT の自己テストが通らない: %s\n" % one_line(e, 1000))
             return 3
         return 0
     if len(argv) != 5:
@@ -141,7 +164,7 @@ def main(argv):
     try:
         app_id = find_app_id(make_jwt(key_id, issuer, key_path), bundle_id)
     except Failed as e:
-        sys.stderr.write("%s\n" % e)
+        sys.stderr.write("%s\n" % one_line(e, 1000))
         return 3
     if app_id:
         print(app_id)

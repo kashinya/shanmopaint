@@ -24,7 +24,9 @@ DRY_RUN="${DRY_RUN:-0}"
 UPLOAD="${UPLOAD:-0}"
 
 # GitHub Actions では注釈（::error::）にも出す。予期しない失敗も、止まったコマンドを注釈に残す
-# （行番号は出さない。macOS の bash 3.2 は if の中の失敗を「fi」の行として報告するので）
+# （行番号は出さない。macOS の bash 3.2 は if の中の失敗を「fi」の行として報告するので）。
+# ERR のトラップは関数の中では鳴らない（set -E は $(…) の中でも鳴って出力に混ざるので使わない）ので、
+# 関数の中で失敗しうるところには自分で die を付ける
 die() {
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error::$*"
   echo "エラー: $*" >&2
@@ -35,7 +37,10 @@ if [ -n "${GITHUB_ACTIONS:-}" ]; then
 fi
 pb() { /usr/libexec/PlistBuddy -c "$1" "$2"; }
 # 既にあっても上書きする
-setkey() { pb "Delete :$2" "$1" > /dev/null 2>&1 || true; pb "Add :$2 $3 $4" "$1"; }
+setkey() {
+  pb "Delete :$2" "$1" > /dev/null 2>&1 || true
+  pb "Add :$2 $3 $4" "$1" || die "$(basename "$1") に $2 を書き込めない"
+}
 
 if [ "$DRY_RUN" != 1 ]; then
   : "${MAS_PROFILE:?MAS_PROFILE（プロビジョニングプロファイル）が要る}"

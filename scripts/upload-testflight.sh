@@ -64,7 +64,13 @@ if [ -z "$APPLE_ID" ]; then
   ASC_RC=0
   APPLE_ID="$(python3 -I scripts/asc-app-id.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$ASC_KEY_PATH" "$BUNDLE_ID" 2> "$WORK/asc-app-id.err")" || ASC_RC=$?
   cat "$WORK/asc-app-id.err" >&2
-  [ "$ASC_RC" = 0 ] || die "App Store Connect API でアプリの番号を調べられなかった（ASC_APP_ID で番号を直接指定してもいい）: $(tail -n 1 "$WORK/asc-app-id.err")"
+  # 3 は理由が最後の 1 行にまとまっている（キーの問題なら ASC_APP_ID を入れても altool が同じキーで断られるので、勧めない）。
+  # それ以外（Python のエラーなど）は最後の行を添える
+  if [ "$ASC_RC" = 3 ]; then
+    die "アプリの番号を調べられなかった: $(tail -n 1 "$WORK/asc-app-id.err")"
+  elif [ "$ASC_RC" != 0 ]; then
+    die "アプリの番号を調べられなかった（ASC_APP_ID で番号を直接指定してもいい）: $(tail -n 1 "$WORK/asc-app-id.err")"
+  fi
   [ -n "$APPLE_ID" ] || die "App Store Connect に $BUNDLE_ID のアプリが見つからない（アプリを登録したか、API キーが合っているかを確かめて。ASC_APP_ID で番号を直接指定してもいい）"
 fi
 [[ "$APPLE_ID" =~ ^[0-9]+$ ]] || die "アプリの番号が数字ではない: $APPLE_ID"
@@ -89,8 +95,16 @@ CODE="$(cat "$WORK/altool.code")"
 #   - App Store Connect が受け取ったあと、--wait の待ち中に落ちて 0 以外で終わることがある
 # ので、はっきりした失敗の印 → 成功の印 → 受け取り済みの状態 → それ以外は失敗、の順に見る
 FIRST_ERR="$(grep -m 1 -E 'ERROR:|UPLOAD FAILED|Validation failed' <<< "$OUT" || true)"
-# 失敗の理由として注釈に出す行（エラーの行がなければ、最後の行。落ちたときのメッセージなど）
-REASON="$FIRST_ERR"
+# 失敗の理由として注釈に出す行。Xcode 26 の altool は失敗すると、まず中身のない「ERROR: [ContentDelivery.Uploader…]」を
+# 出し、理由はあとの「ERROR: [altool…] Validation failed (409) …」に出す。なので [ ] のあとに文がある ERROR の行から、
+# Validation failed → 害のない行（defaults の読み込み）とやり直した 5xx 以外 → 失敗の状態 → それでもなければ最初のエラーの行、
+# 最後の行（落ちたときのメッセージなど）の順に選ぶ
+ERR_TEXT="$(grep -E 'ERROR: \[[^]]*][[:space:]]*[^[:space:]]' <<< "$OUT" || true)"
+REASON="$(grep -m 1 'Validation failed' <<< "$ERR_TEXT" || true)"
+[ -n "$REASON" ] || REASON="$(grep -v -E 'Failed to get json from defaults|status code 5[0-9][0-9]|\(5[0-9][0-9]\)[[:space:]]*$' <<< "$ERR_TEXT" | sed -n 1p || true)"
+[ -n "$REASON" ] || REASON="$(grep -E "Upload is in state '(FAILED|INVALID)'" <<< "$OUT" | tail -n 1 || true)"
+[ -n "$REASON" ] || REASON="$(sed -n 1p <<< "$ERR_TEXT")"
+[ -n "$REASON" ] || REASON="$FIRST_ERR"
 [ -n "$REASON" ] || REASON="$(grep -v -E '^[[:space:]]*$' <<< "$OUT" | tail -n 1 || true)"
 STATE="$(grep -o -E "Upload is in state '[A-Z_]+'" <<< "$OUT" | tail -n 1 | sed -E "s/.*'([A-Z_]+)'/\1/" || true)"
 if grep -q -E 'UPLOAD FAILED|Validation failed' <<< "$OUT" || [ "$STATE" = FAILED ] || [ "$STATE" = INVALID ]; then
