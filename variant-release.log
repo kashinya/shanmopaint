@@ -1,0 +1,18 @@
+0%: Compute target dependency graph
+Building targets in dependency order
+Target dependency graph (4 targets)
+0%: Gather provisioning inputs
+0%: Create build description
+0%: Discovering version info for swiftc
+0%: Discovering version info for clang
+0%: Discovering version info for ld
+Build description signature: 4f86f0f029b2dc76a4b902fd94e05df0
+
+Build description path: /Users/runner/work/shanmopaint/shanmopaint/.build/apple/Intermediates.noindex/XCBuildData/4f86f0f029b2dc76a4b902fd94e05df0.xcbuilddata
+
+0%: Build stat cache for /Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.5.sdk
+100%: Build succeeded
+Build complete!
+icon written to /Users/runner/work/shanmopaint/shanmopaint/dist/AppIcon.iconset
+dist/Paint98.app: replacing existing signature
+できた（release・jp.kashinya.paint98）: dist/Paint98.app / dist/Paint98.zip

@@ -1,0 +1,5 @@
+sha: 8750d1e2137469de4e06a529b6096416d4134cbe
+run: 28 (48640408180)
+selftest: success / in sandbox: success
+signing: false / notarize: skipped
+Thu Dec 10 20:46:53 UTC 2026

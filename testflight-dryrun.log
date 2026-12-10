@@ -1,0 +1,38 @@
+0%: Compute target dependency graph
+Building targets in dependency order
+Target dependency graph (4 targets)
+0%: Gather provisioning inputs
+0%: Create build description
+0%: Discovering version info for swiftc
+0%: Discovering version info for clang
+0%: Discovering version info for ld
+Build description signature: e615c456eee81daaaaa2a73f2ed5b5bf
+
+Build description path: /Users/runner/work/shanmopaint/shanmopaint/.build/apple/Intermediates.noindex/XCBuildData/e615c456eee81daaaaa2a73f2ed5b5bf.xcbuilddata
+
+0%: Build stat cache for /Applications/Xcode_16.4.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX15.5.sdk
+100%: Build succeeded
+Build complete!
+icon written to /Users/runner/work/shanmopaint/shanmopaint/dist/AppIcon.iconset
+dist/Paint98.app: replacing existing signature
+できた（release・jp.kashinya.paint98）: dist/Paint98.app / dist/Paint98.zip
+（DRY_RUN: プロファイルなし・チーム ID は仮の ABCDE12345）
+Xcode 16.4 (16F6) / macOS SDK 15.5 (24F74) / /Applications/Xcode_16.4.app/Contents/Developer
+SDKROOT=（なし） TOOLCHAINS=（なし）
+dist/Paint98.app/Contents/MacOS/Paint98 (architecture x86_64):
+ platform MACOS
+    minos 12.0
+      sdk 15.5
+dist/Paint98.app/Contents/MacOS/Paint98 (architecture arm64):
+ platform MACOS
+    minos 12.0
+      sdk 15.5
+アーキテクチャ: x86_64 arm64
+dist/Paint98.app: replacing existing signature
+dist/Paint98.app: valid on disk
+dist/Paint98.app: satisfies its Designated Requirement
+productbuild: Adding component at /Users/runner/work/shanmopaint/shanmopaint/dist/Paint98.app
+productbuild: Wrote product to dist/Paint98.pkg
+productbuild: Supported OS versions: [Min: 12.0, Before: None]
+できた: dist/Paint98.pkg（jp.kashinya.paint98 1.0.28 (28)・Xcode 16.4 (16F6)・SDK 15.5・x86_64 arm64・署名なしの予行演習）
+::notice::できた: dist/Paint98.pkg（jp.kashinya.paint98 1.0.28 (28)・Xcode 16.4 (16F6)・SDK 15.5・x86_64 arm64・署名なしの予行演習）
