@@ -4,7 +4,13 @@ import UniformTypeIdentifiers
 
 /// ウインドウ 1 枚分のペイント。メニューの操作はここに届く。
 final class MainController: NSObject, NSWindowDelegate, NSMenuItemValidation {
-    static let zoomLevels: [CGFloat] = [0.25, 0.5, 1, 2, 4, 6, 8]
+    /// ⌘＋／⌘− で進む倍率（100% の前後は細かく）。ピンチや ⌘＋スクロールはこの間を連続で動く
+    static let zoomSteps: [CGFloat] = [0.1, 0.125, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.1, 1.25, 1.5,
+                                       1.75, 2, 2.5, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32]
+    static let minZoom: CGFloat = 0.05
+    static let maxZoom: CGFloat = 32
+    /// 倍率メニューに並べる倍率
+    static let zoomMenuPresets: [CGFloat] = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8, 12, 16]
     static let defaultCanvasSize = ISize(640, 400)
 
     let engine = PaintEngine(width: MainController.defaultCanvasSize.width, height: MainController.defaultCanvasSize.height)
@@ -64,6 +70,7 @@ final class MainController: NSObject, NSWindowDelegate, NSMenuItemValidation {
         }
 
         mainView.colorBox.onHover = { [weak self] s in self?.statusBar.hint = s }
+        mainView.statusBar.onZoomClick = { [weak self] p, v in self?.showZoomMenu(at: p, in: v) }
         engine.listener = { [weak self] e in self?.handle(e) }
         engine.annotationRenderer = { a, clip in AnnotationRenderer.render(a, clip: clip) }
         engine.textMeasurer = { s, w, size in
@@ -201,29 +208,87 @@ final class MainController: NSObject, NSWindowDelegate, NSMenuItemValidation {
 
     // MARK: - 表示倍率
 
+    /// 倍率を変えて、center（キャンバス座標）を見える範囲の真ん中にする。center が nil なら今の真ん中のまま。
     func setZoom(_ z: CGFloat, center: IPoint?) {
-        commitText()
         let c = center ?? {
             let v = canvasView.visibleRect
             return canvasView.canvasPoint(NSPoint(x: v.midX, y: v.midY)).pixel
         }()
-        zoom = z
-        engine.zoom = Double(z)
-        canvasView.zoom = z
+        applyZoom(z)
         canvasView.scrollToCenter(c)
+    }
+
+    /// 倍率を変えて、anchor（ビューの座標）の下にあったキャンバスの点が同じ場所に残るようにする（ピンチ・スクロール用）。
+    func setZoom(_ z: CGFloat, keeping anchor: NSPoint) {
+        let cp = canvasView.canvasPoint(anchor)
+        let offset = NSPoint(x: anchor.x - canvasView.visibleRect.minX, y: anchor.y - canvasView.visibleRect.minY)
+        applyZoom(z)
+        canvasView.scroll(cp, toViewOffset: offset)
+    }
+
+    /// 今の倍率に factor を掛ける（ピンチ・⌘＋スクロール）。
+    func zoomBy(_ factor: CGFloat, keeping anchor: NSPoint) {
+        setZoom(zoom * factor, keeping: anchor)
+    }
+
+    private func applyZoom(_ z: CGFloat) {
+        commitText()
+        let clamped = min(Self.maxZoom, max(Self.minZoom, z))
+        // 100% などのきりのいい倍率のすぐそばなら、ぴったりに寄せる（ピンチで 99.7% などにならないように）
+        let snapped = Self.zoomSteps.first(where: { abs($0 - clamped) / $0 < 0.02 }) ?? clamped
+        zoom = snapped
+        engine.zoom = Double(snapped)
+        canvasView.zoom = snapped
         mainView.toolbox.needsDisplay = true
-        statusBar.hint = "表示倍率 \(z < 1 ? "\(Int(z * 100))%" : "\(Int(z))x")"
+        statusBar.zoom = Self.percentString(snapped)
+        statusBar.hint = "表示倍率 \(Self.percentString(snapped))（⌘＋ ⌘− ／ ピンチ ／ ⌘＋スクロール ／ ⌘0 で 100% ／ ⌘9 でウインドウに合わせる）"
+    }
+
+    static func percentString(_ z: CGFloat) -> String {
+        let p = z * 100
+        return abs(p - p.rounded()) < 0.05 ? "\(Int(p.rounded()))%" : String(format: "%.1f%%", p)
     }
 
     @objc func zoomIn(_ sender: Any?) {
-        if let next = Self.zoomLevels.first(where: { $0 > zoom }) { setZoom(next, center: nil) }
+        if let next = Self.zoomSteps.first(where: { $0 > zoom * 1.001 }) { setZoom(next, center: nil) }
     }
 
     @objc func zoomOut(_ sender: Any?) {
-        if let prev = Self.zoomLevels.last(where: { $0 < zoom }) { setZoom(prev, center: nil) }
+        if let prev = Self.zoomSteps.last(where: { $0 < zoom * 0.999 }) { setZoom(prev, center: nil) }
     }
 
     @objc func actualSize(_ sender: Any?) { setZoom(1, center: nil) }
+
+    /// キャンバス全体がウインドウに収まる倍率にする。
+    @objc func zoomToFit(_ sender: Any?) {
+        let clip = mainView.scrollView.contentSize
+        let w = CGFloat(engine.canvas.width), h = CGFloat(engine.canvas.height)
+        let margin = CanvasView.inset * 2 + 16
+        let z = min((clip.width - margin) / w, (clip.height - margin) / h)
+        setZoom(min(Self.maxZoom, max(Self.minZoom, z)), center: IPoint(engine.canvas.width / 2, engine.canvas.height / 2))
+    }
+
+    /// 倍率メニューから選んだ倍率（tag は倍率 × 1000）。
+    @objc func zoomToPreset(_ sender: NSMenuItem) {
+        setZoom(CGFloat(sender.tag) / 1000, center: nil)
+    }
+
+    /// ステータスバーの倍率をクリックしたときのメニュー。
+    func showZoomMenu(at point: NSPoint, in view: NSView) {
+        let menu = NSMenu()
+        for z in Self.zoomMenuPresets {
+            let item = NSMenuItem(title: Self.percentString(z), action: #selector(zoomToPreset(_:)), keyEquivalent: "")
+            item.tag = Int((z * 1000).rounded())
+            item.target = self
+            item.state = abs(z - zoom) < 0.0005 ? .on : .off
+            menu.addItem(item)
+        }
+        menu.addItem(.separator())
+        let fit = NSMenuItem(title: "ウインドウに合わせる", action: #selector(zoomToFit(_:)), keyEquivalent: "")
+        fit.target = self
+        menu.addItem(fit)
+        menu.popUp(positioning: nil, at: point, in: view)
+    }
 
     @objc func toggleGrid(_ sender: Any?) { canvasView.showGrid.toggle() }
     @objc func toggleToolbox(_ sender: Any?) { mainView.showToolbox.toggle() }
@@ -687,9 +752,11 @@ final class MainController: NSObject, NSWindowDelegate, NSMenuItemValidation {
         case #selector(toggleOpaque(_:)):
             item.state = engine.options.transparentBackground ? .off : .on
         case #selector(zoomIn(_:)):
-            return zoom < Self.zoomLevels.last!
+            return zoom < Self.zoomSteps.last! * 0.999
         case #selector(zoomOut(_:)):
-            return zoom > Self.zoomLevels.first!
+            return zoom > Self.zoomSteps.first! * 1.001
+        case #selector(zoomToPreset(_:)):
+            item.state = abs(CGFloat(item.tag) / 1000 - zoom) < 0.0005 ? .on : .off
         default:
             break
         }

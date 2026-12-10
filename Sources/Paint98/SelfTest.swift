@@ -262,6 +262,29 @@ final class SelfTest {
                 self.c.canvasView.showGrid = true
                 self.snapshot("07-zoom-grid")
             }),
+            ("細かい拡大縮小", {
+                self.c.canvasView.showGrid = false
+                self.c.setZoom(1, center: IPoint(0, 0))
+                self.c.zoomIn(nil)
+                self.check(abs(self.c.zoom - 1.1) < 0.001, "⌘＋ で 110%（\(MainController.percentString(self.c.zoom))）")
+                self.c.zoomOut(nil)
+                self.c.zoomOut(nil)
+                self.check(abs(self.c.zoom - 0.9) < 0.001, "⌘− 2 回で 90%（\(MainController.percentString(self.c.zoom))）")
+                // ピンチ相当：指の下の点が動かない
+                let v = self.c.canvasView
+                let anchor = NSPoint(x: v.visibleRect.minX + 120, y: v.visibleRect.minY + 90)
+                let before = v.canvasPoint(anchor)
+                self.c.zoomBy(1.37, keeping: anchor)
+                let after = v.canvasPoint(NSPoint(x: v.visibleRect.minX + 120, y: v.visibleRect.minY + 90))
+                self.check(abs(after.x - before.x) < 1.5 && abs(after.y - before.y) < 1.5,
+                           "ピンチの中心の点がずれない（\(Int(before.x)),\(Int(before.y)) → \(Int(after.x)),\(Int(after.y))）")
+                self.c.zoomToFit(nil)
+                let clip = self.c.mainView.scrollView.contentSize
+                let cr = v.canvasRect
+                self.check(cr.maxX <= clip.width && cr.maxY <= clip.height, "ウインドウに合わせると全体が見える（\(MainController.percentString(self.c.zoom))）")
+                self.snapshot("07b-zoom-fit")
+                self.c.setZoom(1, center: IPoint(0, 0))
+            }),
             ("保存して開き直す", {
                 self.c.canvasView.showGrid = false
                 self.c.setZoom(1, center: IPoint(0, 0))

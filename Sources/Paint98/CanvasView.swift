@@ -82,6 +82,12 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         needsDisplay = true
     }
 
+    /// キャンバスの点 cp が、見える範囲の左上から offset の所に来るようにスクロール。
+    func scroll(_ cp: CanvasPoint, toViewOffset offset: NSPoint) {
+        let p = NSPoint(x: Self.inset + CGFloat(cp.x) * zoom - offset.x, y: Self.inset + CGFloat(cp.y) * zoom - offset.y)
+        scroll(NSPoint(x: max(0, p.x), y: max(0, p.y)))
+    }
+
     /// center（キャンバス座標）が見える範囲の真ん中に来るようにスクロール。
     func scrollToCenter(_ center: IPoint) {
         let vis = visibleRect.size
@@ -100,7 +106,8 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         if cachedImage == nil { cachedImage = BitmapIO.cgImage(engine.renderDisplay()) }
         if let img = cachedImage {
             ctx.saveGState()
-            ctx.interpolationQuality = .none
+            // 100% 以上はドットをくっきり、縮小表示はなめらかに
+            ctx.interpolationQuality = zoom >= 1 ? .none : .high
             ctx.clip(to: cr)
             ctx.translateBy(x: cr.minX, y: cr.maxY)
             ctx.scaleBy(x: 1, y: -1)
@@ -302,6 +309,35 @@ final class CanvasView: NSView, NSTextViewDelegate, NSMenuItemValidation {
         engine.mouseUp(at: canvasPoint(p), modifiers: modifiers(event))
         updateStatus(p)
         cursor(at: p).set()
+    }
+
+    // MARK: - 拡大縮小（ピンチ・⌘＋スクロール）
+
+    override func magnify(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        controller?.zoomBy(1 + event.magnification, keeping: p)
+    }
+
+    /// 2 本指のダブルタップ：100% とウインドウに合わせるを切り替え
+    override func smartMagnify(with event: NSEvent) {
+        guard let c = controller else { return }
+        if abs(c.zoom - 1) > 0.001 {
+            c.setZoom(1, keeping: convert(event.locationInWindow, from: nil))
+        } else {
+            c.zoomToFit(nil)
+        }
+    }
+
+    override func scrollWheel(with event: NSEvent) {
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard flags.contains(.command) || flags.contains(.option), let c = controller else {
+            super.scrollWheel(with: event)
+            return
+        }
+        // 上へ回すと拡大。トラックパッドは細かく、マウスのホイールは 1 目盛りで約 10%
+        let dy = event.hasPreciseScrollingDeltas ? event.scrollingDeltaY * 0.01 : event.scrollingDeltaY * 0.1
+        guard dy != 0 else { return }
+        c.zoomBy(CGFloat(exp(Double(max(-1, min(1, dy))))), keeping: convert(event.locationInWindow, from: nil))
     }
 
     override func mouseMoved(with event: NSEvent) {

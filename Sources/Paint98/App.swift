@@ -72,6 +72,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var sep: NSMenuItem { .separator() }
 
+    /// 表示 → 拡大率 ▸ 25%〜1600%
+    private func zoomPresetsItem() -> NSMenuItem {
+        let m = NSMenu(title: "拡大率")
+        for z in MainController.zoomMenuPresets {
+            let i = NSMenuItem(title: MainController.percentString(z), action: #selector(MainController.zoomToPreset(_:)),
+                               keyEquivalent: "")
+            i.tag = Int((z * 1000).rounded())
+            m.addItem(i)
+        }
+        let top = NSMenuItem(title: "拡大率", action: nil, keyEquivalent: "")
+        top.submenu = m
+        return top
+    }
+
     private func buildMainMenu() -> NSMenu {
         let main = NSMenu()
         let appName = "ペイント 98"
@@ -135,7 +149,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             item("拡大", #selector(MainController.zoomIn(_:)), "+"),
             zoomEq,
             item("縮小", #selector(MainController.zoomOut(_:)), "-"),
-            item("実際のサイズ", #selector(MainController.actualSize(_:)), "0"),
+            item("実際のサイズ（100%）", #selector(MainController.actualSize(_:)), "0"),
+            item("ウインドウに合わせる", #selector(MainController.zoomToFit(_:)), "9"),
+            zoomPresetsItem(),
             item("グリッドを表示", #selector(MainController.toggleGrid(_:)), "g"),
             sep,
             item("フォントパネル", #selector(MainController.showFontPanel(_:))),

@@ -105,8 +105,25 @@ final class StatusBarView: NSView {
     var hint = "ヘルプを表示するには、[ヘルプ] メニューの [ペイントのヘルプ] をクリックしてください。" { didSet { needsDisplay = true } }
     var position = "" { didSet { if position != oldValue { needsDisplay = true } } }
     var size = "" { didSet { if size != oldValue { needsDisplay = true } } }
+    /// 表示倍率（クリックすると倍率のメニュー）
+    var zoom = "100%" { didSet { if zoom != oldValue { needsDisplay = true } } }
+    var onZoomClick: ((NSPoint, NSView) -> Void)?
 
     override var isFlipped: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    private var zoomRect: NSRect {
+        let h = bounds.height - 4
+        let sizeW: CGFloat = 160, zoomW: CGFloat = 64
+        return NSRect(x: bounds.maxX - sizeW - 18 - zoomW - 2, y: 2, width: zoomW, height: h)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if zoomRect.contains(p) {
+            onZoomClick?(NSPoint(x: zoomRect.minX, y: zoomRect.minY), self)
+        }
+    }
 
     override func draw(_ dirtyRect: NSRect) {
         Win98.face.setFill()
@@ -114,9 +131,10 @@ final class StatusBarView: NSView {
         let h = bounds.height - 4
         let sizeW: CGFloat = 160, posW: CGFloat = 84
         let sizeR = NSRect(x: bounds.maxX - sizeW - 18, y: 2, width: sizeW, height: h)
-        let posR = NSRect(x: sizeR.minX - posW - 2, y: 2, width: posW, height: h)
+        let zoomR = zoomRect
+        let posR = NSRect(x: zoomR.minX - posW - 2, y: 2, width: posW, height: h)
         let hintR = NSRect(x: 2, y: 2, width: max(10, posR.minX - 4), height: h)
-        for (r, s) in [(hintR, hint), (posR, position), (sizeR, size)] {
+        for (r, s) in [(hintR, hint), (posR, position), (zoomR, zoom + " ▾"), (sizeR, size)] {
             Win98.draw(.thin, in: r)
             let para = NSMutableParagraphStyle()
             para.lineBreakMode = .byTruncatingTail
