@@ -155,6 +155,14 @@ jobs:
           rm -rf dist/Paint98.app
           exit $code
 
+      - name: TestFlight package (dry run)
+        run: |
+          # TestFlight に出す手順（Info.plist の追記・署名・.pkg 作り）が壊れていないかを、証明書なしで通しておく
+          DRY_RUN=1 VERSION="1.0.${{ github.run_number }}" BUILD_NUMBER="${{ github.run_number }}" \
+            ./scripts/build-testflight.sh > testflight-dryrun.log 2>&1 || { cat testflight-dryrun.log; exit 1; }
+          tail -n 5 testflight-dryrun.log
+          rm -rf dist/Paint98.app dist/Paint98.pkg dist/Paint98.zip
+
       - name: Notarize (Apple)
         id: notarize
         if: env.HAS_NOTARY == 'true' && env.SIGN_IDENTITY != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'

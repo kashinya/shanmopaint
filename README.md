@@ -27,19 +27,33 @@ Windows 98 の「ペイント」を Mac で。Swift + AppKit のネイティブ�
 - 元に戻す／やり直し（80 回）
 - 保存：PNG / JPEG / BMP / GIF / TIFF。画像ファイルをウインドウにドロップで開く（option+ドロップでその位置に貼り付け）
 
-## 入れ方
+## 入れ方（版は 2 つ）
 
-[Releases](../../releases/latest) から `Paint98.zip` をダウンロードして展開し、`Paint98.app` を「アプリケーション」へ。
+| | ふだん使い：**ペイント 98** | 試し用：**ペイント 98 dev** |
+| --- | --- | --- |
+| 入手 | TestFlight（下の「TestFlight に出す」） | [Releases](../../releases/latest) の `Paint98-dev.zip`、または自分でビルド |
+| バンドル ID | `jp.kashinya.paint98` | `jp.kashinya.paint98.dev` |
+| ファイル名 | `Paint98.app` | `Paint98 Dev.app` |
+| 見分け方 | ふつうのアイコン | アイコンにオレンジの「DEV」の帯、ウインドウのタイトルに「dev」 |
+| サンドボックス | あり（App Store の決まり） | なし |
+| 設定・ウインドウの位置 | dev 版とは別 | 本番版とは別 |
 
+ID が違うので同じ Mac に並べて入れられ、dev 版を入れ直しても本番版は上書きされません。
+設定（貼り付けでキャンバスを合わせるか、ウインドウの位置など）も別々に保存されます。
+画像ファイルとクリップボードはどちらからも同じものが見えます（開く・保存するのは自分で選んだファイルだけ）。
+
+dev 版：`Paint98-dev.zip` を展開して `Paint98 Dev.app` を「アプリケーション」へ。
 公証済みのビルド（Releases のタイトルに「公証済み」）はそのまま開けます。公証なしのビルドは、初回だけ次のどれかが必要です。
 
 - macOS 14 以前：アプリを右クリック →「開く」→「開く」
 - macOS 15 以降：一度開こうとしたあと、システム設定 → プライバシーとセキュリティ →「このまま開く」
-- ターミナル：`xattr -dr com.apple.quarantine /Applications/Paint98.app`
+- ターミナル：`xattr -dr com.apple.quarantine "/Applications/Paint98 Dev.app"`
+
+以前の Releases から入れた `Paint98.app`（ID が本番版と同じ `jp.kashinya.paint98`）が残っていたら、TestFlight 版を入れる前に消してください。
 
 ## Apple の公証を有効にする（CI）
 
-GitHub のリポジトリに下のシークレットを登録すると、CI が Developer ID で署名して Apple の公証に出し、
+GitHub のリポジトリに下のシークレットを登録すると、CI が dev 版を Developer ID で署名して Apple の公証に出し、
 通ったものを Releases に置きます（ダウンロードしてそのまま開けるようになります）。登録していなければ、今までどおりアドホック署名です。
 
 必要なもの：Apple Developer Program（有料）のアカウント
@@ -67,10 +81,14 @@ API キーの代わりに Apple ID でもできます：`APPLE_ID`、`APPLE_APP_
 Xcode か Command Line Tools が入った Mac で:
 
 ```sh
-./scripts/build-app.sh            # Apple シリコン + Intel 両対応
-ARCHS=arm64 ./scripts/build-app.sh # 自分の Mac 用だけ（速い）
-open dist/Paint98.app
+./scripts/build-app.sh                  # dev 版（Apple シリコン + Intel 両対応）→ dist/Paint98 Dev.app
+ARCHS=arm64 ./scripts/build-app.sh      # 自分の Mac 用だけ（速い）
+CONFIG=debug ./scripts/build-app.sh     # 最適化なし（デバッグ用）
+open "dist/Paint98 Dev.app"
 ```
+
+`VARIANT=release` を付けると本番版（`jp.kashinya.paint98`・サンドボックス入り）の `dist/Paint98.app` になります。
+TestFlight に出すときは `scripts/build-testflight.sh` がこれを配布用に署名して `.pkg` にします。
 
 ## 構成
 
@@ -79,6 +97,6 @@ open dist/Paint98.app
 | `Sources/PaintCore` | 描画・道具・選択範囲・貼り付けのルール・元に戻す。UI に依存しない純粋な Swift（Linux でもテストできる） |
 | `Sources/Paint98` | AppKit のアプリ本体（ウインドウ、メニュー、クリップボード、文字入れ、ファイル入出力） |
 | `Tests/PaintCoreTests` | PaintCore の単体テスト |
-| `.github/workflows/build.yml` | push ごとに Mac でテスト → ビルド → 自己テスト → Releases に `latest` として公開 |
+| `.github/workflows/build.yml` | push ごとに Mac でテスト → dev 版のビルド → 自己テスト（dev 版と、サンドボックスに入れた本番版の両方）→ Releases に `latest` として公開 |
 
 自己テスト（`Paint98 --selftest <出力先>`）は本物のウインドウとクリップボードを使って、貼り付け・コピー・文字入れ・保存を一通り試し、画面のスナップショットを書き出します。
