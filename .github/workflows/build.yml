@@ -94,7 +94,13 @@ jobs:
             iconutil -c iconset "$V/Contents/Resources/AppIcon.icns" -o "$RUNNER_TEMP/$N.iconset"
             cp "$RUNNER_TEMP/$N.iconset/icon_512x512@2x.png" "selftest/icon-$N.png"
           done
-          rm -rf dist/Paint98.app
+          # 本番版だけサンドボックス入り、dev 版は入っていない
+          REL_ENTS="$(codesign -d --entitlements - --xml dist/Paint98.app 2>/dev/null || true)"
+          DEV_ENTS="$(codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null || true)"
+          grep -q 'com.apple.security.app-sandbox' <<<"$REL_ENTS" || { echo "::error::本番版にサンドボックスの指定がない"; exit 1; }
+          if grep -q 'com.apple.security.app-sandbox' <<<"$DEV_ENTS"; then
+            echo "::error::dev 版までサンドボックス入りになっている"; exit 1
+          fi
 
       - name: Self test (real window + clipboard)
         id: selftest
@@ -118,6 +124,35 @@ jobs:
           fi
           cat selftest/stdout.txt
           grep '✗' selftest/report.txt 2>/dev/null | sed 's/^/::error::selftest /'
+          exit $code
+
+      - name: Self test in App Sandbox (TestFlight と同じ本番版)
+        id: selftest_sandbox
+        continue-on-error: true
+        run: |
+          set +e
+          # 本番版はサンドボックスの中で動くので、そこでも貼り付け・コピー・文字入れ・保存が通るか見る。
+          # 出力先を渡さないとアプリのコンテナの中（一時フォルダ）に書くので、ここでは標準出力だけ見る
+          OUT=selftest/sandbox-stdout.txt
+          dist/Paint98.app/Contents/MacOS/Paint98 --selftest > "$OUT" 2>&1 &
+          pid=$!
+          for i in $(seq 1 150); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "::error::sandbox selftest timed out"
+            kill "$pid"
+            code=124
+          else
+            wait "$pid"
+            code=$?
+          fi
+          cat "$OUT"
+          grep -q '^bundle: jp.kashinya.paint98$' "$OUT" || { echo "::error::本番版（jp.kashinya.paint98）として走っていない"; code=1; }
+          grep -q '^sandbox: on' "$OUT" || { echo "::error::サンドボックスが効いていない"; code=1; }
+          grep '✗' "$OUT" | sed 's/^/::error::sandbox selftest /'
+          rm -rf dist/Paint98.app
           exit $code
 
       - name: Notarize (Apple)
@@ -176,7 +211,7 @@ jobs:
           {
             echo "sha: ${{ github.sha }}"
             echo "run: ${{ github.run_number }} (${{ github.run_id }})"
-            echo "selftest: ${{ steps.selftest.outcome }}"
+            echo "selftest: ${{ steps.selftest.outcome }} / in sandbox: ${{ steps.selftest_sandbox.outcome }}"
             echo "signing: ${{ env.HAS_SIGNING }} / notarize: ${{ steps.notarize.outcome || 'skipped' }}"
             date -u
           } > "$out/INFO.txt"
@@ -191,7 +226,7 @@ jobs:
         run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
 
       - name: Fail if self test failed
-        if: steps.selftest.outcome == 'failure'
+        if: steps.selftest.outcome == 'failure' || steps.selftest_sandbox.outcome == 'failure'
         run: exit 1
 
       - name: Fail if notarization failed

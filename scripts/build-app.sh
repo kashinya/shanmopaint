@@ -7,7 +7,8 @@
 #                ファイルは dist/Paint98 Dev.app と dist/Paint98-dev.zip。
 #                TestFlight / App Store 版と同じ Mac に並べて入れられる（設定・ウインドウの位置なども別々）
 #   release   … TestFlight / App Store 用。ID は jp.kashinya.paint98、名前は「ペイント 98」、
-#                ファイルは dist/Paint98.app（アップロード用の .pkg は scripts/build-testflight.sh で作る）
+#                App Sandbox 入り（Resources/Paint98.entitlements）。ファイルは dist/Paint98.app
+#                （アップロード用の .pkg は scripts/build-testflight.sh で作る）
 #
 #   ./scripts/build-app.sh                      → dev 版（Apple シリコン + Intel 両対応）
 #   ARCHS=arm64 ./scripts/build-app.sh          → 自分の Mac 用だけ（速い）
@@ -69,8 +70,9 @@ iconutil -c icns dist/AppIcon.iconset -o "$APP/Contents/Resources/AppIcon.icns"
 rm -rf dist/AppIcon.iconset
 
 if [ "$VARIANT" = "release" ]; then
-  # 本番版の署名は TestFlight 用の scripts/build-testflight.sh がする（サンドボックスとプロファイル付き）
-  codesign --force --sign - "$APP"
+  # 本番版は App Sandbox 入り（App Store / TestFlight の決まり）。ここではアドホック署名だけで、
+  # TestFlight に出すときは scripts/build-testflight.sh が配布用の証明書とプロファイルで署名し直す
+  codesign --force --sign - --entitlements Resources/Paint98.entitlements "$APP"
 elif [ -n "${SIGN_IDENTITY:-}" ]; then
   # Developer ID で署名（公証にはハードンドランタイムとタイムスタンプが要る）
   echo "署名: $SIGN_IDENTITY"
@@ -91,4 +93,4 @@ if [ -n "${GITHUB_ENV:-}" ]; then
     echo "APP_FILE=$APP_FILE"
   } >> "$GITHUB_ENV"
 fi
-echo "できた（$VARIANT・$BUNDLE_ID）: $APP / $ZIP"
+echo "できた（${VARIANT}・${BUNDLE_ID}）: ${APP} / ${ZIP}"

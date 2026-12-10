@@ -18,6 +18,13 @@ final class SelfTest {
 
     func start() {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // CI が「どの版が・サンドボックスの中で」走ったかを確かめられるように
+        log("bundle: \(Bundle.main.bundleIdentifier ?? "-")")
+        if let container = ProcessInfo.processInfo.environment["APP_SANDBOX_CONTAINER_ID"] {
+            log("sandbox: on (\(container))")
+        } else {
+            log("sandbox: off")
+        }
         run(steps(), 0)
     }
 
