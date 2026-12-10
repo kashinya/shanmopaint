@@ -125,7 +125,8 @@ final class MainController: NSObject, NSWindowDelegate, NSMenuItemValidation {
 
     private func updateTitle() {
         let name = fileURL?.deletingPathExtension().lastPathComponent ?? "無題"
-        window.title = "\(name) - ペイント"
+        // 自前ビルド（dev）は、本番版と見分けられるようタイトルにも dev を付ける
+        window.title = "\(name) - ペイント\(AppInfo.isDev ? " dev" : "")"
         window.representedURL = fileURL
         window.isDocumentEdited = engine.isModified
     }

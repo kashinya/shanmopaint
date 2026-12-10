@@ -1,5 +1,6 @@
 #!/bin/bash
-# dist/Paint98.zip を Apple の公証に出して、通ったら dist/Paint98.app に証明（チケット）を貼り付け、zip を作り直す。
+# 配布用の zip（既定は dev 版の dist/Paint98-dev.zip）を Apple の公証に出して、通ったら .app に証明（チケット）を貼り付け、zip を作り直す。
+# 場所は APP_PATH / ZIP_PATH（scripts/build-app.sh が CI に渡す）で変えられる。
 # 先に SIGN_IDENTITY（Developer ID Application）で署名してあること。
 #
 # 認証はどちらか：
@@ -8,8 +9,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-APP=dist/Paint98.app
-ZIP=dist/Paint98.zip
+APP="${APP_PATH:-dist/Paint98 Dev.app}"
+ZIP="${ZIP_PATH:-dist/Paint98-dev.zip}"
 WORK="${RUNNER_TEMP:-$(mktemp -d)}"
 
 auth=()
@@ -65,5 +66,5 @@ xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=4 "$APP"
 
 rm -f "$ZIP"
-(cd dist && ditto -c -k --keepParent Paint98.app Paint98.zip)
+ditto -c -k --keepParent "$APP" "$ZIP"
 echo "公証済み: $ZIP"

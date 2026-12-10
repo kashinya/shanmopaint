@@ -7,13 +7,13 @@
 	<key>CFBundleExecutable</key>
 	<string>Paint98</string>
 	<key>CFBundleIdentifier</key>
-	<string>jp.kashinya.paint98</string>
+	<string>@BUNDLE_ID@</string>
 	<key>CFBundleInfoDictionaryVersion</key>
 	<string>6.0</string>
 	<key>CFBundleName</key>
-	<string>ペイント 98</string>
+	<string>@APP_NAME@</string>
 	<key>CFBundleDisplayName</key>
-	<string>ペイント 98</string>
+	<string>@APP_NAME@</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>

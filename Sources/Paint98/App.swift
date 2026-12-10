@@ -1,6 +1,17 @@
 import AppKit
 import PaintCore
 
+/// どの版として動いているか（本番 = TestFlight / App Store、dev = 自前ビルド）。
+enum AppInfo {
+    static let releaseBundleID = "jp.kashinya.paint98"
+    /// 本番以外の ID（.dev 付き）や、バンドルなしで動かしたとき（swift run / Xcode で Package.swift を開いて実行）は dev
+    static var isDev: Bool { Bundle.main.bundleIdentifier != releaseBundleID }
+    /// メニューに出す名前（Info.plist の CFBundleName）
+    static var name: String {
+        (Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String) ?? "ペイント 98 dev"
+    }
+}
+
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private(set) var controller: MainController?
@@ -88,7 +99,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMainMenu() -> NSMenu {
         let main = NSMenu()
-        let appName = "ペイント 98"
+        let appName = AppInfo.name
 
         let services = NSMenuItem(title: "サービス", action: nil, keyEquivalent: "")
         let servicesMenu = NSMenu(title: "サービス")

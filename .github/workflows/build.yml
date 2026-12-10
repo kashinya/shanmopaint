@@ -66,10 +66,35 @@ jobs:
           echo "署名に使う証明書: $(grep -o '"[^"]*"' <<<"$LINE")"
           echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
 
-      - name: Build Paint98.app
+      - name: Build dev app (Releases 用・自前ビルドと同じ)
         run: |
           VERSION="1.0.${{ github.run_number }}" BUILD_NUMBER="${{ github.run_number }}" \
             ./scripts/build-app.sh 2>&1 | tee build.log
+
+      - name: Check dev / release identities
+        run: |
+          # 本番版（TestFlight）も組み立てて、ID・名前・アイコンが dev 版と分かれているか確かめる（署名はしない）
+          GITHUB_ENV= VARIANT=release VERSION="1.0.${{ github.run_number }}" BUILD_NUMBER="${{ github.run_number }}" \
+            ./scripts/build-app.sh > variant-release.log 2>&1 || { cat variant-release.log; exit 1; }
+          pb() { /usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist"; }
+          DEV_ID="$(pb "$APP_PATH" CFBundleIdentifier)"; REL_ID="$(pb dist/Paint98.app CFBundleIdentifier)"
+          DEV_NAME="$(pb "$APP_PATH" CFBundleName)"; REL_NAME="$(pb dist/Paint98.app CFBundleName)"
+          echo "dev:     $DEV_ID / $DEV_NAME / $APP_PATH"
+          echo "release: $REL_ID / $REL_NAME / dist/Paint98.app"
+          [ "$DEV_ID" = "jp.kashinya.paint98.dev" ] || { echo "::error::dev 版の ID が違う: $DEV_ID"; exit 1; }
+          [ "$REL_ID" = "jp.kashinya.paint98" ] || { echo "::error::本番版の ID が違う: $REL_ID"; exit 1; }
+          [ "$DEV_NAME" = "ペイント 98 dev" ] || { echo "::error::dev 版の名前が違う: $DEV_NAME"; exit 1; }
+          [ "$REL_NAME" = "ペイント 98" ] || { echo "::error::本番版の名前が違う: $REL_NAME"; exit 1; }
+          if cmp -s "$APP_PATH/Contents/Resources/AppIcon.icns" dist/Paint98.app/Contents/Resources/AppIcon.icns; then
+            echo "::error::dev 版のアイコンに印が付いていない"; exit 1
+          fi
+          mkdir -p selftest
+          for V in "$APP_PATH" dist/Paint98.app; do
+            N="$(basename "$V" .app | tr ' ' '-')"
+            iconutil -c iconset "$V/Contents/Resources/AppIcon.icns" -o "$RUNNER_TEMP/$N.iconset"
+            cp "$RUNNER_TEMP/$N.iconset/icon_512x512@2x.png" "selftest/icon-$N.png"
+          done
+          rm -rf dist/Paint98.app
 
       - name: Self test (real window + clipboard)
         id: selftest
@@ -77,7 +102,7 @@ jobs:
         run: |
           set +e
           mkdir -p selftest
-          dist/Paint98.app/Contents/MacOS/Paint98 --selftest "$PWD/selftest" > selftest/stdout.txt 2>&1 &
+          "$APP_PATH/Contents/MacOS/Paint98" --selftest "$PWD/selftest" > selftest/stdout.txt 2>&1 &
           pid=$!
           for i in $(seq 1 150); do
             kill -0 "$pid" 2>/dev/null || break
@@ -124,7 +149,7 @@ jobs:
           fi
           gh release delete latest --yes --cleanup-tag || true
           sleep 3
-          files=(dist/Paint98.zip)
+          files=("$ZIP_PATH")
           for f in selftest/*.png selftest/report.txt; do
             [ -f "$f" ] || continue
             case "$f" in */roundtrip.*) continue;; esac
@@ -132,7 +157,7 @@ jobs:
             files+=("selftest-$(basename "$f")")
           done
           gh release create latest "${files[@]}" \
-            --title "ペイント 98（最新ビルド #${{ github.run_number }}${TITLE_SUFFIX}）" \
+            --title "ペイント 98 dev（最新ビルド #${{ github.run_number }}${TITLE_SUFFIX}）" \
             --notes-file "$NOTES" \
             --target "$GITHUB_SHA" --latest
 

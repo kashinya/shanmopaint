@@ -1,8 +1,11 @@
 // アプリアイコン（32×32 のドット絵）を描いて、各サイズの PNG を iconset に書き出す。
-//   swift scripts/make-icon.swift dist/AppIcon.iconset
+//   swift scripts/make-icon.swift dist/AppIcon.iconset        … 本番（TestFlight / App Store）
+//   swift scripts/make-icon.swift dist/AppIcon.iconset --dev  … 自前ビルド用：右下にオレンジの「DEV」の帯
 import AppKit
 
-let outDir = URL(fileURLWithPath: CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "AppIcon.iconset")
+let args = CommandLine.arguments.dropFirst().filter { $0 != "--dev" }
+let isDev = CommandLine.arguments.contains("--dev")
+let outDir = URL(fileURLWithPath: args.first ?? "AppIcon.iconset")
 try? FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
 
 let n = 32
@@ -51,6 +54,25 @@ for i in 0..<11 {
 rect(18, 12, 3, 2, black)
 rect(17, 14, 2, 2, red)
 rect(16, 15, 2, 1, red)
+
+// 自前ビルド（dev）の印：右下にオレンジの帯と白い「DEV」の文字（本番版と見分けるため）
+if isDev {
+    let orange: UInt32 = 0xFFFF_7A00, dark: UInt32 = 0xFF40_2000
+    rect(10, 24, 22, 8, dark)
+    rect(11, 25, 20, 6, orange)
+    let glyphs: [[String]] = [
+        ["XX.", "X.X", "X.X", "X.X", "XX."],   // D
+        ["XXX", "X..", "XX.", "X..", "XXX"],   // E
+        ["X.X", "X.X", "X.X", "X.X", ".X."],   // V
+    ]
+    for (i, g) in glyphs.enumerated() {
+        for (row, line) in g.enumerated() {
+            for (col, ch) in line.enumerated() where ch == "X" {
+                rect(15 + i * 4 + col, 25 + row, 1, 1, white)
+            }
+        }
+    }
+}
 
 /// 32×32 のドット絵を size×size に最近傍で拡大・縮小して PNG にする。
 func png(size s: Int) -> Data? {

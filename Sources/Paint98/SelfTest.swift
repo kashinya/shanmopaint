@@ -270,7 +270,8 @@ final class SelfTest {
                 self.c.zoomOut(nil)
                 self.c.zoomOut(nil)
                 self.check(abs(self.c.zoom - 0.9) < 0.001, "⌘− 2 回で 90%（\(MainController.percentString(self.c.zoom))）")
-                // ピンチ相当：指の下の点が動かない
+                // ピンチ相当：指の下の点が動かない（スクロールできるよう、キャンバスがウインドウより大きい倍率で試す）
+                self.c.setZoom(3, center: IPoint(self.engine.canvas.width / 2, self.engine.canvas.height / 2))
                 let v = self.c.canvasView
                 let anchor = NSPoint(x: v.visibleRect.minX + 120, y: v.visibleRect.minY + 90)
                 let before = v.canvasPoint(anchor)
