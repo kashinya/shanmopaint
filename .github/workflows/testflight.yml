@@ -51,7 +51,7 @@ jobs:
           echo "::error::TestFlight 用のシークレットが足りません（MAS_CERTS_P12 / MAS_CERTS_PASSWORD / MAS_PROFILE / ASC_API_KEY / ASC_KEY_ID / ASC_ISSUER_ID）。README の「TestFlight に出す」を見てください"
           exit 1
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Toolchain
         run: |

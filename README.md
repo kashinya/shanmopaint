@@ -51,6 +51,54 @@ dev 版：`Paint98-dev.zip` を展開して `Paint98 Dev.app` を「アプリケ
 
 以前の Releases から入れた `Paint98.app`（ID が本番版と同じ `jp.kashinya.paint98`）が残っていたら、TestFlight 版を入れる前に消してください。
 
+## TestFlight に出す
+
+本番版（ペイント 98）は GitHub Actions の **testflight** ワークフローが組み立て → サンドボックスでの自己テスト →
+配布用の署名 → `.pkg` → App Store Connect へのアップロードまでします。自己テストが通らなければ上げません。
+
+- 上げる：Actions → testflight → **Run workflow**（バージョンを入れる。空なら 1.0）、または `v1.2` のようなタグを push
+- main への push で TestFlight まわりのファイルが変わったときは「予行演習」（署名とアップロードだけ飛ばす）
+
+### Apple 側の準備（1 回だけ）
+
+組織のチームでは、作業ごとにできる役割が決まっています（Apple のドキュメントより）。
+
+| 作業 | できる役割 |
+| --- | --- |
+| App Store Connect API を使えるようにする（ユーザとアクセス → 統合 →「アクセスをリクエスト」） | Account Holder だけ（組織で 1 回） |
+| チームの API キーを作る | Account Holder か Admin |
+| App ID・配布用の証明書・プロファイルを作る | Account Holder、Admin、または「証明書、ID、プロファイルへのアクセス」付きの App Manager |
+| App Store Connect にアプリを登録する | Account Holder、Admin、App Manager |
+
+1. **App ID**：Certificates, Identifiers & Profiles → Identifiers →「＋」→ App IDs → App。Bundle ID は Explicit で `jp.kashinya.paint98`（機能の追加はいらない）
+2. **証明書 2 枚**：Xcode → 設定 → アカウント → チーム → 証明書を管理 →「＋」で **Apple Distribution** と **Mac Installer Distribution**
+3. **プロファイル**：Profiles →「＋」→ Distribution の **Mac App Store Connect** → App ID `jp.kashinya.paint98` → 2 の Apple Distribution → 名前を付けて生成 → ダウンロード
+4. **アプリの登録**：App Store Connect → アプリ →「＋」→ 新規 App。プラットフォーム macOS、バンドル ID `jp.kashinya.paint98`、SKU は `paint98` など。名前は App Store 全体で重複できないので、取られていたら「ペイント 98（社内用）」などに
+5. **API キー**：ユーザとアクセス → 統合 → App Store Connect API → チームキー →「＋」、アクセスは **App Manager**。`.p8`（ダウンロードは 1 回だけ）、キー ID、Issuer ID を控える
+6. キーチェーンアクセスで「Apple Distribution: …」と「3rd Party Mac Developer Installer: …」（2 の Mac Installer Distribution）を両方選んで、秘密鍵ごと **1 つの `.p12`** に書き出す（パスワードを付ける）。
+   証明書を作った人の Mac にしか秘密鍵はないので、書き出しはその人がやる
+7. GitHub の shanmopaint → Settings → Secrets and variables → Actions → **New repository secret** で 6 つ登録
+
+| 名前 | 中身 |
+| --- | --- |
+| `MAS_CERTS_P12` | 6 の `.p12` を base64 にしたもの（`base64 -i 証明書.p12 \| pbcopy`） |
+| `MAS_CERTS_PASSWORD` | `.p12` に付けたパスワード |
+| `MAS_PROFILE` | 3 のプロファイルを base64 にしたもの（`base64 -i Paint98.provisionprofile \| pbcopy`） |
+| `ASC_API_KEY` | `.p8` ファイルの中身（`-----BEGIN PRIVATE KEY-----` から全部） |
+| `ASC_KEY_ID` | API キーのキー ID |
+| `ASC_ISSUER_ID` | Issuer ID |
+
+アプリの番号（App Store Connect のアプリ情報にある Apple ID）は API キーで自動で調べます。うまくいかないときは、
+Variables に `ASC_APP_ID` として入れておけばそれを使います。
+
+### 入れる
+
+上げてから数分〜数十分で App Store Connect の処理が終わります（結果はメールでも来る）。
+App Store Connect → アプリ → TestFlight → 内部テストのグループを作って自分を入れる → Mac の **TestFlight** アプリから「ペイント 98」を入れる。
+内部テスト（チームのメンバー 100 人まで）は Apple の審査なしで使えます。ビルドは 90 日で期限切れになるので、その前に上げ直してください。
+
+輸出規制（暗号化）の質問は、Info.plist に `ITSAppUsesNonExemptEncryption = NO` を入れてあるので出ません（このアプリは暗号化を使っていない）。
+
 ## Apple の公証を有効にする（CI）
 
 GitHub のリポジトリに下のシークレットを登録すると、CI が dev 版を Developer ID で署名して Apple の公証に出し、
@@ -98,5 +146,8 @@ TestFlight に出すときは `scripts/build-testflight.sh` がこれを配布�
 | `Sources/Paint98` | AppKit のアプリ本体（ウインドウ、メニュー、クリップボード、文字入れ、ファイル入出力） |
 | `Tests/PaintCoreTests` | PaintCore の単体テスト |
 | `.github/workflows/build.yml` | push ごとに Mac でテスト → dev 版のビルド → 自己テスト（dev 版と、サンドボックスに入れた本番版の両方）→ Releases に `latest` として公開 |
+| `.github/workflows/testflight.yml` | 本番版を TestFlight に上げる（手動実行かタグ `v*`） |
+| `scripts/build-app.sh` | `.app` を組み立てる（dev 版 / 本番版） |
+| `scripts/build-testflight.sh`, `scripts/upload-testflight.sh` | 本番版を配布用に署名して `.pkg` にし、App Store Connect に上げる |
 
 自己テスト（`Paint98 --selftest <出力先>`）は本物のウインドウとクリップボードを使って、貼り付け・コピー・文字入れ・保存を一通り試し、画面のスナップショットを書き出します。
