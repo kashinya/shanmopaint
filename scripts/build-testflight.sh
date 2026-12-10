@@ -72,13 +72,22 @@ fi
 PLIST="$APP/Contents/Info.plist"
 SDK_VERSION="$(xcrun --sdk macosx --show-sdk-version)"
 SDK_BUILD="$(xcrun --sdk macosx --show-sdk-build-version)"
+PLATFORM_VERSION="$(xcrun --sdk macosx --show-sdk-platform-version)"
 XCODE_VERSION="$(xcodebuild -version | awk '/^Xcode /{print $2}')"
 XCODE_BUILD="$(xcodebuild -version | awk '/^Build version /{print $3}')"
-DT_XCODE="$(awk -F. '{printf "%d%d%d", $1, $2, $3}' <<< "$XCODE_VERSION")"
-echo "Xcode $XCODE_VERSION ($XCODE_BUILD) / macOS SDK $SDK_VERSION ($SDK_BUILD)"
+DT_XCODE="$(awk -F. '{printf "%02d%d%d", $1, $2, ($3 == "" ? 0 : $3)}' <<< "$XCODE_VERSION")"  # 26.6 → 2660、26.4.1 → 2641
+echo "Xcode $XCODE_VERSION ($XCODE_BUILD) / macOS SDK $SDK_VERSION ($SDK_BUILD) / $(xcode-select -p)"
+echo "SDKROOT=${SDKROOT-（なし）} TOOLCHAINS=${TOOLCHAINS-（なし）}"
+# 実行ファイルに記録された SDK・最低 OS・アーキテクチャ（Intel + Apple シリコンの両方が要る）
+xcrun vtool -show-build "$APP/Contents/MacOS/Paint98" | grep -E 'architecture|platform|minos|sdk' || true
+ARCHS_OUT="$(lipo -archs "$APP/Contents/MacOS/Paint98")"
+echo "アーキテクチャ: $ARCHS_OUT"
+for a in arm64 x86_64; do
+  grep -qw "$a" <<< "$ARCHS_OUT" || die "実行ファイルに $a が入っていない（App Store は Intel と Apple シリコンの両対応で出す）"
+done
 setkey "$PLIST" DTPlatformName string macosx
-setkey "$PLIST" DTPlatformVersion string "$SDK_VERSION"
-setkey "$PLIST" DTPlatformBuild string "$SDK_BUILD"
+setkey "$PLIST" DTPlatformVersion string "$PLATFORM_VERSION"
+setkey "$PLIST" DTPlatformBuild string "$XCODE_BUILD"
 setkey "$PLIST" DTSDKName string "macosx$SDK_VERSION"
 setkey "$PLIST" DTSDKBuild string "$SDK_BUILD"
 setkey "$PLIST" DTXcode string "$DT_XCODE"
@@ -87,7 +96,9 @@ setkey "$PLIST" DTCompiler string com.apple.compilers.llvm.clang.1_0
 setkey "$PLIST" BuildMachineOSBuild string "$(sw_vers -buildVersion)"
 plutil -lint "$PLIST" > /dev/null
 
-# 4. サンドボックスの指定 + アプリの ID・チーム（プロファイルと揃える）で署名し直す
+# 4. サンドボックスの指定 + アプリの ID・チーム（プロファイルと揃える）で署名し直す。
+#    ダウンロード由来の印（com.apple.quarantine）が残っていると App Store Connect が受け付けないので消しておく
+xattr -dr com.apple.quarantine "$APP" 2> /dev/null || true
 ENTS="$WORK/Paint98.entitlements"
 cp Resources/Paint98.entitlements "$ENTS"
 setkey "$ENTS" com.apple.application-identifier string "$TEAM_ID.$BUNDLE_ID"

@@ -1,0 +1,179 @@
+name: testflight
+
+# 本番版（ペイント 98・jp.kashinya.paint98）を TestFlight に上げる。
+#   - タグ v1.2 などを push したとき（バージョンはタグから）
+#   - Actions → testflight → Run workflow（バージョンを入れる。空なら 1.0）
+# どちらも、サンドボックスに入れた本番版の自己テストが通ったときだけ上げる。
+# TestFlight まわりのファイルを変えて main に push したときは「予行演習」：
+#   署名とアップロード以外（同じ Xcode での組み立て・自己テスト・.pkg 作り）を通すだけで、何も上げない。
+# 必要なシークレットは README の「TestFlight に出す」を参照
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths:
+      - 'scripts/build-app.sh'
+      - 'scripts/build-testflight.sh'
+      - 'scripts/upload-testflight.sh'
+      - 'scripts/asc-app-id.py'
+      - 'Resources/**'
+      - '.github/workflows/testflight.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'バージョン（例 1.2）。空なら 1.0'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight
+  cancel-in-progress: false
+
+jobs:
+  testflight:
+    runs-on: macos-26
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Xcode は版を決め打ちにする（既定の Xcode はランナーの更新で変わるので）
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      UPLOAD_MODE: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+      HAS_TESTFLIGHT: ${{ secrets.MAS_CERTS_P12 != '' && secrets.MAS_CERTS_PASSWORD != '' && secrets.MAS_PROFILE != '' && secrets.ASC_API_KEY != '' && secrets.ASC_KEY_ID != '' && secrets.ASC_ISSUER_ID != '' }}
+    steps:
+      - name: Check secrets
+        if: env.UPLOAD_MODE == 'true' && env.HAS_TESTFLIGHT != 'true'
+        run: |
+          echo "::error::TestFlight 用のシークレットが足りません（MAS_CERTS_P12 / MAS_CERTS_PASSWORD / MAS_PROFILE / ASC_API_KEY / ASC_KEY_ID / ASC_ISSUER_ID）。README の「TestFlight に出す」を見てください"
+          exit 1
+
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          [ -d "$DEVELOPER_DIR" ] || { echo "::error::$DEVELOPER_DIR がない（ランナーの Xcode が変わった？）"; ls -d /Applications/Xcode*; exit 1; }
+          sw_vers
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+          xcrun --sdk macosx --show-sdk-version
+
+      - name: Version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V="${INPUT_VERSION:-1.0}"
+          fi
+          if ! [[ "$V" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+            echo "::error::バージョンは 1.2 や 1.2.3 の形で: $V"; exit 1
+          fi
+          # ビルド番号は上げるたびに増やす（やり直し実行でもかぶらないよう、実行回数も付ける）
+          B="${{ github.run_number }}.${{ github.run_attempt }}"
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=$B" >> "$GITHUB_ENV"
+          if [ "$UPLOAD_MODE" = "true" ]; then
+            echo "TestFlight に上げる: ${V} (${B})"
+          else
+            echo "予行演習（上げない）: ${V} (${B})"
+          fi
+
+      - name: Unit tests (PaintCore)
+        run: swift test
+
+      - name: Self test in App Sandbox (上げる版と同じ Xcode で)
+        run: |
+          GITHUB_ENV= VARIANT=release ./scripts/build-app.sh > build-release.log 2>&1 || { cat build-release.log; exit 1; }
+          set +e
+          OUT="$RUNNER_TEMP/sandbox-selftest.txt"
+          dist/Paint98.app/Contents/MacOS/Paint98 --selftest > "$OUT" 2>&1 &
+          pid=$!
+          for i in $(seq 1 150); do
+            kill -0 "$pid" 2>/dev/null || break
+            sleep 1
+          done
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "::error::selftest timed out"
+            kill "$pid"
+            code=124
+          else
+            wait "$pid"
+            code=$?
+          fi
+          cat "$OUT"
+          grep -q '^bundle: jp.kashinya.paint98$' "$OUT" || { echo "::error::本番版として走っていない"; code=1; }
+          grep -q '^sandbox: on' "$OUT" || { echo "::error::サンドボックスが効いていない"; code=1; }
+          grep '✗' "$OUT" | sed 's/^/::error::selftest /'
+          [ "$code" = 0 ] || echo "::error::自己テストが通らないので TestFlight には上げません"
+          exit $code
+
+      - name: Import certificates, profile and API key
+        if: env.UPLOAD_MODE == 'true'
+        env:
+          MAS_CERTS_P12: ${{ secrets.MAS_CERTS_P12 }}
+          MAS_CERTS_PASSWORD: ${{ secrets.MAS_CERTS_PASSWORD }}
+          MAS_PROFILE: ${{ secrets.MAS_PROFILE }}
+          ASC_API_KEY: ${{ secrets.ASC_API_KEY }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+        run: |
+          KEYCHAIN="$RUNNER_TEMP/testflight.keychain-db"
+          KC_PASS="$(uuidgen)"
+          printf '%s' "$MAS_CERTS_P12" | base64 --decode > "$RUNNER_TEMP/certs.p12"
+          security create-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certs.p12" -P "$MAS_CERTS_PASSWORD" -A -f pkcs12 -k "$KEYCHAIN"
+          rm -f "$RUNNER_TEMP/certs.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KEYCHAIN" > /dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed 's/"//g')
+
+          # アプリの署名：Apple Distribution（古い名前は 3rd Party Mac Developer Application）。SHA-1 で指定
+          APP_LINE="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -E '"(Apple Distribution|3rd Party Mac Developer Application): ' | sed -n 1p || true)"
+          # .pkg の署名：Mac Installer Distribution（証明書の名前は 3rd Party Mac Developer Installer）
+          INST_LINE="$(security find-identity -v "$KEYCHAIN" | grep -E '"(3rd Party Mac Developer Installer|Mac Installer Distribution): ' | sed -n 1p || true)"
+          if [ -z "$APP_LINE" ] || [ -z "$INST_LINE" ]; then
+            echo "::error::MAS_CERTS_P12 に「Apple Distribution」と「Mac Installer Distribution（3rd Party Mac Developer Installer）」の両方が要ります"
+            security find-identity -v "$KEYCHAIN"
+            exit 1
+          fi
+          echo "アプリの署名: $(grep -o '"[^"]*"' <<<"$APP_LINE")"
+          echo ".pkg の署名: $(grep -o '"[^"]*"' <<<"$INST_LINE")"
+          {
+            echo "SIGN_KEYCHAIN=$KEYCHAIN"
+            echo "APP_IDENTITY=$(awk '{print $2}' <<<"$APP_LINE")"
+            echo "INSTALLER_IDENTITY=$(grep -o '"[^"]*"' <<<"$INST_LINE" | tr -d '"')"
+          } >> "$GITHUB_ENV"
+
+          printf '%s' "$MAS_PROFILE" | base64 --decode > "$RUNNER_TEMP/Paint98.provisionprofile"
+          echo "MAS_PROFILE=$RUNNER_TEMP/Paint98.provisionprofile" >> "$GITHUB_ENV"
+
+          mkdir -p "$RUNNER_TEMP/asc"
+          printf '%s\n' "$ASC_API_KEY" > "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          chmod 600 "$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/asc/AuthKey_${ASC_KEY_ID}.p8" >> "$GITHUB_ENV"
+
+      - name: Build, sign, package and upload
+        if: env.UPLOAD_MODE == 'true'
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_APP_ID: ${{ vars.ASC_APP_ID }}
+        run: UPLOAD=1 ./scripts/build-testflight.sh
+
+      - name: Rehearsal (署名なしで .pkg まで)
+        if: env.UPLOAD_MODE != 'true'
+        run: |
+          DRY_RUN=1 ./scripts/build-testflight.sh
+          ./scripts/upload-testflight.sh --check dist/Paint98.pkg
+
+      - name: Clean up
+        if: always()
+        run: |
+          security delete-keychain "$RUNNER_TEMP/testflight.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/Paint98.provisionprofile"
