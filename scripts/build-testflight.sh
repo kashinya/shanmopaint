@@ -73,6 +73,22 @@ else
   fi
   PLATFORM="$(pb "Print :Platform:0" "$WORK/profile.plist" 2> /dev/null || true)"
   [ -z "$PLATFORM" ] || [ "$PLATFORM" = "OSX" ] || die "macOS 用のプロファイルではない（${PLATFORM}）"
+  # 署名に使う証明書がプロファイルに入っているか（違うと App Store Connect で ITMS-90284 になる）
+  if [[ "$APP_IDENTITY" =~ ^[0-9A-Fa-f]{40}$ ]]; then
+    WANT="$(tr 'a-f' 'A-F' <<< "$APP_IDENTITY")"
+    FOUND=0
+    COUNT=0
+    while plutil -extract "DeveloperCertificates.$COUNT" raw -o - "$WORK/profile.plist" > "$WORK/cert.b64" 2> /dev/null; do
+      SHA="$(base64 --decode < "$WORK/cert.b64" | shasum -a 1 | awk '{print toupper($1)}')"
+      if [ "$SHA" = "$WANT" ]; then FOUND=1; fi
+      COUNT=$((COUNT + 1))
+    done
+    if [ "$COUNT" = 0 ]; then
+      echo "（プロファイルの証明書を読めなかったので、証明書の突き合わせは飛ばす）"
+    elif [ "$FOUND" != 1 ]; then
+      die "署名に使う Apple Distribution 証明書がプロファイルに入っていない。プロファイルを作り直すとき、この証明書を選んで"
+    fi
+  fi
   cp "$MAS_PROFILE" "$APP/Contents/embedded.provisionprofile"
 fi
 
@@ -105,8 +121,8 @@ setkey "$PLIST" BuildMachineOSBuild string "$(sw_vers -buildVersion)"
 plutil -lint "$PLIST" > /dev/null
 
 # 4. サンドボックスの指定 + アプリの ID・チーム（プロファイルと揃える）で署名し直す。
-#    ダウンロード由来の印（com.apple.quarantine）が残っていると App Store Connect が受け付けないので消しておく
-xattr -dr com.apple.quarantine "$APP" 2> /dev/null || true
+#    拡張属性（ダウンロード由来の com.apple.quarantine など）が残っていると App Store Connect が受け付けないので全部消す
+xattr -cr "$APP"
 ENTS="$WORK/Paint98.entitlements"
 cp Resources/Paint98.entitlements "$ENTS"
 setkey "$ENTS" com.apple.application-identifier string "$TEAM_ID.$BUNDLE_ID"
