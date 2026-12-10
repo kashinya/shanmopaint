@@ -128,7 +128,7 @@ jobs:
           security create-keychain -p "$KC_PASS" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/certs.p12" -P "$MAS_CERTS_PASSWORD" -A -f pkcs12 -k "$KEYCHAIN"
+          security import "$RUNNER_TEMP/certs.p12" -P "$MAS_CERTS_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
           rm -f "$RUNNER_TEMP/certs.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed 's/"//g')
@@ -160,6 +160,8 @@ jobs:
 
       - name: Build, sign, package and upload
         if: env.UPLOAD_MODE == 'true'
+        # altool は通信が切れると延々とやり直すことがあるので、上限を決めておく
+        timeout-minutes: 40
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}

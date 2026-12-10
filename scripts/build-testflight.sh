@@ -23,7 +23,15 @@ PKG="dist/Paint98.pkg"
 DRY_RUN="${DRY_RUN:-0}"
 UPLOAD="${UPLOAD:-0}"
 
-die() { echo "エラー: $*" >&2; exit 1; }
+# GitHub Actions では注釈（::error::）にも出す。予期しない失敗も、どの行で止まったかを注釈に残す
+die() {
+  [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error::$*"
+  echo "エラー: $*" >&2
+  exit 1
+}
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  trap 'echo "::error::$(basename "$0") の $LINENO 行目で失敗: $BASH_COMMAND"' ERR
+fi
 pb() { /usr/libexec/PlistBuddy -c "$1" "$2"; }
 # 既にあっても上書きする
 setkey() { pb "Delete :$2" "$1" > /dev/null 2>&1 || true; pb "Add :$2 $3 $4" "$1"; }
@@ -131,7 +139,11 @@ if [ "$DRY_RUN" != 1 ]; then
 fi
 VERSION_OUT="$(pb "Print :CFBundleShortVersionString" "$PLIST")"
 BUILD_OUT="$(pb "Print :CFBundleVersion" "$PLIST")"
-echo "できた: ${PKG}（$BUNDLE_ID ${VERSION_OUT} (${BUILD_OUT})）"
+NOTE=""
+if [ "$DRY_RUN" = 1 ]; then NOTE="・署名なしの予行演習"; fi
+SUMMARY="${PKG}（${BUNDLE_ID} ${VERSION_OUT} (${BUILD_OUT})・Xcode ${XCODE_VERSION} (${XCODE_BUILD})・SDK ${SDK_VERSION}・${ARCHS_OUT}${NOTE}）"
+echo "できた: $SUMMARY"
+[ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice::できた: $SUMMARY"
 
 # 6. App Store Connect に上げる
 if [ "$UPLOAD" = 1 ] && [ "$DRY_RUN" != 1 ]; then

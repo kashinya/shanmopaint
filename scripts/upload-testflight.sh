@@ -21,7 +21,15 @@ if [ "$CHECK_ONLY" != 1 ]; then
   : "${ASC_KEY_PATH:?ASC_KEY_PATH（.p8）が要る}"
 fi
 
-die() { echo "エラー: $*" >&2; exit 1; }
+# GitHub Actions では注釈（::error::）にも出す。予期しない失敗も、どの行で止まったかを注釈に残す
+die() {
+  [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error::$*"
+  echo "エラー: $*" >&2
+  exit 1
+}
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+  trap 'echo "::error::$(basename "$0") の $LINENO 行目で失敗: $BASH_COMMAND"' ERR
+fi
 
 # .pkg の中のアプリから、バージョンとビルド番号を読む（Info.plist と食い違わないように）
 WORK="$(mktemp -d)"
@@ -63,10 +71,13 @@ CODE=$?
 set -e
 echo "$OUT"
 # Xcode 26 の altool は失敗しても終了コードが 0 のことがあるので、出力も見る
-if [ "$CODE" -ne 0 ] || grep -q -i -E 'UPLOAD FAILED|Validation failed|ERROR ITMS-|\*\*\* Error' <<< "$OUT"; then
+# （成功なら「UPLOAD SUCCEEDED with no errors」、失敗は「ERROR:」の行が出る）
+if [ "$CODE" -ne 0 ] || grep -q -E 'ERROR:|UPLOAD FAILED|Validation failed' <<< "$OUT"; then
   die "アップロードに失敗（altool の終了コード ${CODE}）"
 fi
-if ! grep -q -i -E 'UPLOAD SUCCEEDED|No errors uploading' <<< "$OUT"; then
+if ! grep -q -E 'UPLOAD SUCCEEDED with no errors|No errors uploading' <<< "$OUT"; then
   die "アップロードが成功したと確かめられない（altool の出力に成功の印がない）"
 fi
+DELIVERY="$(grep -E 'Delivery UUID' <<< "$OUT" | sed -n 1p || true)"
 echo "上げた。App Store Connect で処理が終わると（数分〜数十分）TestFlight に出る"
+[ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice::TestFlight に上げた: $BUNDLE_ID ${VERSION} (${BUILD}) ${DELIVERY}"
