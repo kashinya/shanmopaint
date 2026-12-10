@@ -58,6 +58,10 @@ dev 版：`Paint98-dev.zip` を展開して `Paint98 Dev.app` を「アプリケ
 
 - 上げる：Actions → testflight → **Run workflow**（バージョンを入れる。空なら 1.0）、または `v1.2` のようなタグを push
 - main への push で TestFlight まわりのファイルが変わったときは「予行演習」（署名とアップロードだけ飛ばす）
+- 失敗したら、いちばん新しい実行の **Re-run** か、新しく **Run workflow**。古い実行をあとから Re-run すると、ビルド番号が
+  上げ済みのものより小さくなって App Store Connect に断られる
+- 黄色の注意（warning）付きで終わったときは「上げ終わったが altool の様子がおかしかった」。やり直す前に
+  App Store Connect → TestFlight にそのビルドがあるか見る（あれば二重に上げなくていい）
 
 ### Apple 側の準備（1 回だけ）
 
@@ -76,7 +80,8 @@ dev 版：`Paint98-dev.zip` を展開して `Paint98 Dev.app` を「アプリケ
 4. **アプリの登録**：App Store Connect → アプリ →「＋」→ 新規 App。プラットフォーム macOS、バンドル ID `jp.kashinya.paint98`、SKU は `paint98` など。名前は App Store 全体で重複できないので、取られていたら「ペイント 98（社内用）」などに
 5. **API キー**：ユーザとアクセス → 統合 → App Store Connect API → チームキー →「＋」、アクセスは **App Manager**。`.p8`（ダウンロードは 1 回だけ）、キー ID、Issuer ID を控える
 6. キーチェーンアクセスで「Apple Distribution: …」と「3rd Party Mac Developer Installer: …」（2 の Mac Installer Distribution）を両方選んで、秘密鍵ごと **1 つの `.p12`** に書き出す（パスワードを付ける）。
-   証明書を作った人の Mac にしか秘密鍵はないので、書き出しはその人がやる
+   証明書を作った人の Mac にしか秘密鍵はないので、書き出しはその人がやる。
+   キーチェーンアクセス以外（openssl など）で作るときは `-legacy` を付ける（新しい形式の .p12 は CI の Mac が「パスワード違い」として読めない）
 7. GitHub の shanmopaint → Settings → Secrets and variables → Actions → **New repository secret** で 6 つ登録
 
 | 名前 | 中身 |

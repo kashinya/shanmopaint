@@ -23,14 +23,15 @@ PKG="dist/Paint98.pkg"
 DRY_RUN="${DRY_RUN:-0}"
 UPLOAD="${UPLOAD:-0}"
 
-# GitHub Actions では注釈（::error::）にも出す。予期しない失敗も、どの行で止まったかを注釈に残す
+# GitHub Actions では注釈（::error::）にも出す。予期しない失敗も、止まったコマンドを注釈に残す
+# （行番号は出さない。macOS の bash 3.2 は if の中の失敗を「fi」の行として報告するので）
 die() {
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error::$*"
   echo "エラー: $*" >&2
   exit 1
 }
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  trap 'echo "::error::$(basename "$0") の $LINENO 行目で失敗: $BASH_COMMAND"' ERR
+  trap 'echo "::error::$(basename "$0") で失敗: $BASH_COMMAND"' ERR
 fi
 pb() { /usr/libexec/PlistBuddy -c "$1" "$2"; }
 # 既にあっても上書きする
@@ -60,33 +61,39 @@ if [ "$DRY_RUN" = 1 ]; then
   echo "（DRY_RUN: プロファイルなし・チーム ID は仮の ${TEAM_ID}）"
 else
   security cms -D -i "$MAS_PROFILE" > "$WORK/profile.plist" 2> /dev/null || die "プロファイルが読めない: $MAS_PROFILE"
-  TEAM_ID="$(pb "Print :TeamIdentifier:0" "$WORK/profile.plist")"
-  PROFILE_APP_ID="$(pb "Print :Entitlements:com.apple.application-identifier" "$WORK/profile.plist")"
-  PROFILE_NAME="$(pb "Print :Name" "$WORK/profile.plist")"
-  echo "プロファイル: ${PROFILE_NAME}（${PROFILE_APP_ID}）"
-  [ "$PROFILE_APP_ID" = "$TEAM_ID.$BUNDLE_ID" ] || die "プロファイルの App ID が $TEAM_ID.$BUNDLE_ID ではない: $PROFILE_APP_ID"
+  PROFILE_NAME="$(pb "Print :Name" "$WORK/profile.plist" 2> /dev/null || true)"
+  echo "プロファイル: ${PROFILE_NAME}"
+  # 種類を先に見る（iOS 用などは App ID の書き方が違って、下で読めないので）。成否で判断する
+  if PLATFORM="$(pb "Print :Platform:0" "$WORK/profile.plist" 2> /dev/null)"; then
+    [ "$PLATFORM" = "OSX" ] || die "macOS 用のプロファイルではない（${PLATFORM}）。配布用の「Mac App Store Connect」で作り直して"
+  fi
   if pb "Print :ProvisionedDevices" "$WORK/profile.plist" > /dev/null 2>&1; then
     die "開発用のプロファイル（Mac を指定してあるもの）になっている。配布用の「Mac App Store Connect」で作り直して"
   fi
   if [ "$(pb "Print :ProvisionsAllDevices" "$WORK/profile.plist" 2> /dev/null)" = "true" ]; then
     die "Developer ID 用のプロファイルになっている。配布用の「Mac App Store Connect」で作り直して"
   fi
-  PLATFORM="$(pb "Print :Platform:0" "$WORK/profile.plist" 2> /dev/null || true)"
-  [ -z "$PLATFORM" ] || [ "$PLATFORM" = "OSX" ] || die "macOS 用のプロファイルではない（${PLATFORM}）"
+  TEAM_ID="$(pb "Print :TeamIdentifier:0" "$WORK/profile.plist" 2> /dev/null)" || die "プロファイルにチーム ID（TeamIdentifier）がない"
+  PROFILE_APP_ID="$(pb "Print :Entitlements:com.apple.application-identifier" "$WORK/profile.plist" 2> /dev/null)" \
+    || die "プロファイルに macOS の App ID（com.apple.application-identifier）がない。配布用の「Mac App Store Connect」で作り直して"
+  echo "プロファイルの App ID: ${PROFILE_APP_ID}"
+  [ "$PROFILE_APP_ID" = "$TEAM_ID.$BUNDLE_ID" ] || die "プロファイルの App ID が $TEAM_ID.$BUNDLE_ID ではない: $PROFILE_APP_ID"
   # 署名に使う証明書がプロファイルに入っているか（違うと App Store Connect で ITMS-90284 になる）
   if [[ "$APP_IDENTITY" =~ ^[0-9A-Fa-f]{40}$ ]]; then
     WANT="$(tr 'a-f' 'A-F' <<< "$APP_IDENTITY")"
     FOUND=0
     COUNT=0
+    PROFILE_SHAS=""
     while plutil -extract "DeveloperCertificates.$COUNT" raw -o - "$WORK/profile.plist" > "$WORK/cert.b64" 2> /dev/null; do
       SHA="$(base64 --decode < "$WORK/cert.b64" | shasum -a 1 | awk '{print toupper($1)}')"
+      PROFILE_SHAS="${PROFILE_SHAS:+${PROFILE_SHAS} }${SHA}"
       if [ "$SHA" = "$WANT" ]; then FOUND=1; fi
       COUNT=$((COUNT + 1))
     done
     if [ "$COUNT" = 0 ]; then
       echo "（プロファイルの証明書を読めなかったので、証明書の突き合わせは飛ばす）"
     elif [ "$FOUND" != 1 ]; then
-      die "署名に使う Apple Distribution 証明書がプロファイルに入っていない。プロファイルを作り直すとき、この証明書を選んで"
+      die "署名に使う Apple Distribution 証明書（SHA-1 ${WANT}）がプロファイルに入っていない（プロファイルの証明書: ${PROFILE_SHAS}）。プロファイルを作り直すときにこの証明書を選ぶか、.p12 をプロファイルの証明書にして"
     fi
   fi
   cp "$MAS_PROFILE" "$APP/Contents/embedded.provisionprofile"
@@ -144,9 +151,16 @@ done
 rm -f "$PKG"
 if [ "$DRY_RUN" = 1 ]; then
   productbuild --component "$APP" /Applications "$PKG"
+  # 予行演習の .pkg は署名なし。本番で使う「署名なし」の見分け方が、本物の pkgutil でも効くかをここで確かめる
+  SIG="$(pkgutil --check-signature "$PKG" 2>&1 || true)"
+  grep -q 'no signature' <<< "$SIG" || { echo "$SIG"; die "pkgutil の「署名なし」の出し方が想定と違う（build-testflight.sh の確かめ方を直す）"; }
 else
   productbuild --component "$APP" /Applications --sign "$INSTALLER_IDENTITY" ${KC_ARGS[@]+"${KC_ARGS[@]}"} "$PKG"
-  pkgutil --check-signature "$PKG"
+  # 署名の中身はログに残すだけ。App Store 向けのインストーラ証明書はこの Mac で「信頼された配布用」ではないので、
+  # pkgutil が 0 以外で終わることがある（署名できたかは productbuild の成否で決まっている）。署名なしだけは止める
+  SIG="$(pkgutil --check-signature "$PKG" 2>&1 || true)"
+  echo "$SIG"
+  if grep -q 'no signature' <<< "$SIG"; then die ".pkg に署名が入っていない"; fi
 fi
 PAYLOAD="$(pkgutil --payload-files "$PKG")"
 grep -q '^\./Paint98\.app/Contents/MacOS/Paint98$' <<< "$PAYLOAD" || die ".pkg の中にアプリが入っていない"
@@ -163,5 +177,6 @@ echo "できた: $SUMMARY"
 
 # 6. App Store Connect に上げる
 if [ "$UPLOAD" = 1 ] && [ "$DRY_RUN" != 1 ]; then
-  ./scripts/upload-testflight.sh "$PKG"
+  # 失敗の注釈は upload-testflight.sh が出すので、ここでは重ねない（|| にすると ERR のトラップが鳴らない）
+  ./scripts/upload-testflight.sh "$PKG" || exit $?
 fi

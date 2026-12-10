@@ -28,8 +28,10 @@ on:
 permissions:
   contents: read
 
+# 上げる実行（タグ・手動）と予行演習は別の列にする。同じ列だと、待っている上げる実行を
+# あとから来た予行演習が取り消してしまう（列で待てるのは 1 つだけなので）
 concurrency:
-  group: testflight
+  group: testflight-${{ (github.ref_type == 'tag' || github.event_name == 'workflow_dispatch') && 'upload' || 'rehearsal' }}
   cancel-in-progress: false
 
 jobs:
@@ -68,6 +70,9 @@ jobs:
         run: |
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             V="${GITHUB_REF_NAME#v}"
+            if [ -n "${INPUT_VERSION:-}" ] && [ "$INPUT_VERSION" != "$V" ]; then
+              echo "::error::タグ ${GITHUB_REF_NAME} から実行したので、バージョンはタグの ${V} になる（入力は ${INPUT_VERSION}）。入力を空にするか、ブランチから実行して"; exit 1
+            fi
           else
             V="${INPUT_VERSION:-1.0}"
           fi
@@ -124,33 +129,49 @@ jobs:
         run: |
           KEYCHAIN="$RUNNER_TEMP/testflight.keychain-db"
           KC_PASS="$(uuidgen)"
-          printf '%s' "$MAS_CERTS_P12" | base64 --decode > "$RUNNER_TEMP/certs.p12"
+          printf '%s' "$MAS_CERTS_P12" | base64 --decode > "$RUNNER_TEMP/certs.p12" \
+            || { echo "::error::MAS_CERTS_P12 を base64 として読めない（base64 -i 証明書.p12 の出力をそのまま入れて）"; exit 1; }
           security create-keychain -p "$KC_PASS" "$KEYCHAIN"
           security set-keychain-settings -lut 21600 "$KEYCHAIN"
           security unlock-keychain -p "$KC_PASS" "$KEYCHAIN"
-          security import "$RUNNER_TEMP/certs.p12" -P "$MAS_CERTS_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          # macOS の security は、OpenSSL 3 の既定（AES）で作った .p12 を「パスワード違い」として読めない。
+          # キーチェーンアクセスで書き出したものは大丈夫
+          if ! security import "$RUNNER_TEMP/certs.p12" -P "$MAS_CERTS_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"; then
+            rm -f "$RUNNER_TEMP/certs.p12"
+            echo "::error::MAS_CERTS_P12 を読み込めない。MAS_CERTS_PASSWORD が合っているか、.p12 をキーチェーンアクセスで書き出したかを確かめて（openssl で作った .p12 は -legacy を付けて作り直す）"
+            exit 1
+          fi
           rm -f "$RUNNER_TEMP/certs.p12"
           security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PASS" "$KEYCHAIN" > /dev/null
           security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed 's/"//g')
 
           # アプリの署名：Apple Distribution（古い名前は 3rd Party Mac Developer Application）。SHA-1 で指定
-          APP_LINE="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -E '"(Apple Distribution|3rd Party Mac Developer Application): ' | sed -n 1p || true)"
+          APP_LINES="$(security find-identity -v -p codesigning "$KEYCHAIN" | grep -E '"(Apple Distribution|3rd Party Mac Developer Application): ' || true)"
+          APP_LINE="$(sed -n 1p <<<"$APP_LINES")"
           # .pkg の署名：Mac Installer Distribution（証明書の名前は 3rd Party Mac Developer Installer）
           INST_LINE="$(security find-identity -v "$KEYCHAIN" | grep -E '"(3rd Party Mac Developer Installer|Mac Installer Distribution): ' | sed -n 1p || true)"
           if [ -z "$APP_LINE" ] || [ -z "$INST_LINE" ]; then
-            echo "::error::MAS_CERTS_P12 に「Apple Distribution」と「Mac Installer Distribution（3rd Party Mac Developer Installer）」の両方が要ります"
-            security find-identity -v "$KEYCHAIN"
+            echo "::error::MAS_CERTS_P12 に、使える「Apple Distribution」と「Mac Installer Distribution（3rd Party Mac Developer Installer）」がそろっていません。下の一覧で「Matching identities」にあって「Valid identities only」にないものは、期限切れ・失効（理由が付く）か発行元が信頼されていないもの。どちらにもないものは .p12 に入っていないか、秘密鍵なしで書き出したもの"
+            security find-identity "$KEYCHAIN" || true
+            echo "キーチェーンに入った証明書（秘密鍵がなくても出る）:"
+            security find-certificate -a "$KEYCHAIN" | grep '"labl"' || true
             exit 1
           fi
-          echo "アプリの署名: $(grep -o '"[^"]*"' <<<"$APP_LINE")"
-          echo ".pkg の署名: $(grep -o '"[^"]*"' <<<"$INST_LINE")"
+          N_APP="$(grep -c . <<<"$APP_LINES")"
+          if [ "$N_APP" -gt 1 ]; then
+            echo "::warning::MAS_CERTS_P12 に Apple Distribution が ${N_APP} 個ある。最初の 1 つで署名する（プロファイルに入っていなければ次の手順で止まる）"
+          fi
+          echo "アプリの署名: $APP_LINE"
+          echo ".pkg の署名: $INST_LINE"
           {
             echo "SIGN_KEYCHAIN=$KEYCHAIN"
             echo "APP_IDENTITY=$(awk '{print $2}' <<<"$APP_LINE")"
-            echo "INSTALLER_IDENTITY=$(grep -o '"[^"]*"' <<<"$INST_LINE" | tr -d '"')"
+            # 名前の外側の " だけを外す（名前の中に " があっても 1 行に収まるように）
+            echo "INSTALLER_IDENTITY=$(sed -e 's/^[^"]*"//' -e 's/"[^"]*$//' <<<"$INST_LINE")"
           } >> "$GITHUB_ENV"
 
-          printf '%s' "$MAS_PROFILE" | base64 --decode > "$RUNNER_TEMP/Paint98.provisionprofile"
+          printf '%s' "$MAS_PROFILE" | base64 --decode > "$RUNNER_TEMP/Paint98.provisionprofile" \
+            || { echo "::error::MAS_PROFILE を base64 として読めない（base64 -i Paint98.provisionprofile の出力をそのまま入れて）"; exit 1; }
           echo "MAS_PROFILE=$RUNNER_TEMP/Paint98.provisionprofile" >> "$GITHUB_ENV"
 
           mkdir -p "$RUNNER_TEMP/asc"
@@ -173,9 +194,11 @@ jobs:
         run: |
           DRY_RUN=1 ./scripts/build-testflight.sh
           ./scripts/upload-testflight.sh --check dist/Paint98.pkg
+          # App Store Connect API 用の JWT を、このランナーの openssl で作れるか（使い捨ての鍵で。通信はしない）
+          python3 -I scripts/asc-app-id.py --self-test
 
       - name: Clean up
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/testflight.keychain-db" 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/Paint98.provisionprofile"
+          rm -rf "$RUNNER_TEMP/asc" "$RUNNER_TEMP/Paint98.provisionprofile" "$RUNNER_TEMP/certs.p12"

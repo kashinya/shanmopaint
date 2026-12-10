@@ -21,14 +21,19 @@ if [ "$CHECK_ONLY" != 1 ]; then
   : "${ASC_KEY_PATH:?ASC_KEY_PATH（.p8）が要る}"
 fi
 
-# GitHub Actions では注釈（::error::）にも出す。予期しない失敗も、どの行で止まったかを注釈に残す
+# GitHub Actions では注釈（::error:: / ::warning::）にも出す。予期しない失敗も、止まったコマンドを注釈に残す
+# （行番号は出さない。macOS の bash 3.2 は if の中の失敗を「fi」の行として報告するので）
 die() {
   [ -z "${GITHUB_ACTIONS:-}" ] || echo "::error::$*"
   echo "エラー: $*" >&2
   exit 1
 }
+warn() {
+  [ -z "${GITHUB_ACTIONS:-}" ] || echo "::warning::$*"
+  echo "注意: $*" >&2
+}
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
-  trap 'echo "::error::$(basename "$0") の $LINENO 行目で失敗: $BASH_COMMAND"' ERR
+  trap 'echo "::error::$(basename "$0") で失敗: $BASH_COMMAND"' ERR
 fi
 
 # .pkg の中のアプリから、バージョンとビルド番号を読む（Info.plist と食い違わないように）
@@ -56,28 +61,52 @@ AUTH=(--api-key "$ASC_KEY_ID" --api-issuer "$ASC_ISSUER_ID")
 # 指定がなければ App Store Connect API で bundle ID から調べる（API キーで JWT を作って GET /v1/apps）
 APPLE_ID="${ASC_APP_ID:-}"
 if [ -z "$APPLE_ID" ]; then
-  APPLE_ID="$(python3 -I scripts/asc-app-id.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$ASC_KEY_PATH" "$BUNDLE_ID")"
+  ASC_RC=0
+  APPLE_ID="$(python3 -I scripts/asc-app-id.py "$ASC_KEY_ID" "$ASC_ISSUER_ID" "$ASC_KEY_PATH" "$BUNDLE_ID" 2> "$WORK/asc-app-id.err")" || ASC_RC=$?
+  cat "$WORK/asc-app-id.err" >&2
+  [ "$ASC_RC" = 0 ] || die "App Store Connect API でアプリの番号を調べられなかった（ASC_APP_ID で番号を直接指定してもいい）: $(tail -n 1 "$WORK/asc-app-id.err")"
   [ -n "$APPLE_ID" ] || die "App Store Connect に $BUNDLE_ID のアプリが見つからない（アプリを登録したか、API キーが合っているかを確かめて。ASC_APP_ID で番号を直接指定してもいい）"
 fi
 [[ "$APPLE_ID" =~ ^[0-9]+$ ]] || die "アプリの番号が数字ではない: $APPLE_ID"
 echo "アップロード: $PKG → アプリ ${APPLE_ID}（$BUNDLE_ID ${VERSION} (${BUILD})）"
 
-set +e
-OUT="$(xcrun altool --upload-package "$PKG" --platform macos \
-  --apple-id "$APPLE_ID" --bundle-id "$BUNDLE_ID" \
-  --bundle-version "$BUILD" --bundle-short-version-string "$VERSION" \
-  --wait "${AUTH[@]}" 2>&1)"
-CODE=$?
-set -e
-echo "$OUT"
-# Xcode 26 の altool は失敗しても終了コードが 0 のことがあるので、出力も見る
-# （成功なら「UPLOAD SUCCEEDED with no errors」、失敗は「ERROR:」の行が出る）
-if [ "$CODE" -ne 0 ] || grep -q -E 'ERROR:|UPLOAD FAILED|Validation failed' <<< "$OUT"; then
-  die "アップロードに失敗（altool の終了コード ${CODE}）"
+# 出力はそのままログに流しながらファイルにも取る（時間切れで止められても、どこまで進んだかがログに残るように）。
+# 終了コードは || で受ける（ERR のトラップを鳴らさない）
+{
+  CODE=0
+  xcrun altool --upload-package "$PKG" --platform macos \
+    --apple-id "$APPLE_ID" --bundle-id "$BUNDLE_ID" \
+    --bundle-version "$BUILD" --bundle-short-version-string "$VERSION" \
+    --wait "${AUTH[@]}" 2>&1 || CODE=$?
+  echo "$CODE" > "$WORK/altool.code"
+} | tee "$WORK/altool.log"
+OUT="$(cat "$WORK/altool.log")"
+CODE="$(cat "$WORK/altool.code")"
+
+# 判定は出力の印で決める。Xcode 26 の altool は
+#   - 失敗しても終了コードが 0 のことがある
+#   - 上げ終えても「ERROR:」の行（自分でやり直した通信エラーや、害のないログ）を出すことがある
+#   - App Store Connect が受け取ったあと、--wait の待ち中に落ちて 0 以外で終わることがある
+# ので、はっきりした失敗の印 → 成功の印 → 受け取り済みの状態 → それ以外は失敗、の順に見る
+FIRST_ERR="$(grep -m 1 -E 'ERROR:|UPLOAD FAILED|Validation failed' <<< "$OUT" || true)"
+# 失敗の理由として注釈に出す行（エラーの行がなければ、最後の行。落ちたときのメッセージなど）
+REASON="$FIRST_ERR"
+[ -n "$REASON" ] || REASON="$(grep -v -E '^[[:space:]]*$' <<< "$OUT" | tail -n 1 || true)"
+STATE="$(grep -o -E "Upload is in state '[A-Z_]+'" <<< "$OUT" | tail -n 1 | sed -E "s/.*'([A-Z_]+)'/\1/" || true)"
+if grep -q -E 'UPLOAD FAILED|Validation failed' <<< "$OUT" || [ "$STATE" = FAILED ] || [ "$STATE" = INVALID ]; then
+  die "アップロードに失敗（altool の終了コード ${CODE}${STATE:+・状態 ${STATE}}）: ${REASON:-（altool の出力なし）}"
 fi
-if ! grep -q -E 'UPLOAD SUCCEEDED with no errors|No errors uploading' <<< "$OUT"; then
+if grep -q -E 'UPLOAD SUCCEEDED with no errors|No errors uploading' <<< "$OUT"; then
+  if [ "$CODE" != 0 ] || [ -n "$FIRST_ERR" ]; then
+    warn "altool は成功と出したが、エラーの行か 0 以外の終了コード（${CODE}）もあった。TestFlight に出てくるか確かめて: ${FIRST_ERR:-（なし）}"
+  fi
+elif [ "$STATE" = PROCESSING ] || [ "$STATE" = VALID ] || [ "$STATE" = COMPLETE ]; then
+  warn "App Store Connect は受け取った（状態 ${STATE}）が、altool の成功の印がない（終了コード ${CODE}）。やり直す前に App Store Connect の TestFlight にビルドがあるか見て: ${FIRST_ERR:-（エラーの行なし）}"
+elif [ "$CODE" != 0 ] || [ -n "$FIRST_ERR" ]; then
+  die "アップロードに失敗（altool の終了コード ${CODE}）: ${REASON:-（altool の出力なし）}"
+else
   die "アップロードが成功したと確かめられない（altool の出力に成功の印がない）"
 fi
 DELIVERY="$(grep -E 'Delivery UUID' <<< "$OUT" | sed -n 1p || true)"
 echo "上げた。App Store Connect で処理が終わると（数分〜数十分）TestFlight に出る"
-[ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice::TestFlight に上げた: $BUNDLE_ID ${VERSION} (${BUILD}) ${DELIVERY}"
+[ -z "${GITHUB_ACTIONS:-}" ] || echo "::notice::TestFlight に上げた: $BUNDLE_ID ${VERSION} (${BUILD})${DELIVERY:+ ${DELIVERY}}"
